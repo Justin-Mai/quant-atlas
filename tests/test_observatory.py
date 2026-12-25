@@ -265,8 +265,17 @@ def test_custom_ratios_and_api() -> None:
 
 
 if __name__ == "__main__":
+    ci_mode = "--ci" in sys.argv
     test_encyclopedia_references()
     test_math_engine()
-    test_latest_snapshot()
-    test_custom_ratios_and_api()
+    if ci_mode:
+        import server
+        st, _, _, body = _asgi_get(server.app, "/api/health")
+        assert st == 200 and json.loads(body)["ok"] is True
+        st, _, _, body = _asgi_get(server.app, "/api/encyclopedia")
+        assert st == 200 and json.loads(body)["count"] >= 60
+        print("[PASS] CI offline server & encyclopedia endpoints verified.")
+    else:
+        test_latest_snapshot()
+        test_custom_ratios_and_api()
     print("ALL V2 TESTS PASSED!")

@@ -1,6 +1,13 @@
-# Quant Atlas v2.0 · 大A + 美股全景指标与因子观测台
+# Quant Atlas · 大A + 美股全景指标与因子观测台
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-d8a956.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776ab.svg)](requirements.txt)
+[![FastAPI](https://img.shields.io/badge/FastAPI-GZip%20%2B%20ETag-009688.svg)](server.py)
+[![ECharts 5](https://img.shields.io/badge/Charts-ECharts%205%20(Local)-aa314d.svg)](web/app.js)
 
 一套**本地私有、零鉴权、开箱即用**的中国大A + 美国股市全景观测系统，融合**中美周期共振诊断**、**长线估值择时**、**18 组网红跨资产/风格比值 + 任意全球资产自定义合成器**、**短线情绪与市场宽度**、**中美量化风格因子与 14×14 跨资产相关性矩阵**以及**62 条完整中文指标/因子百科全书**。
+
+![Quant Atlas Dashboard Preview](docs/screenshots/dashboard-overview.png)
 
 ---
 
@@ -113,10 +120,14 @@ market-observatory/
 ## 定时自动更新建议（Windows 任务计划程序）
 
 可在 Windows **任务计划程序** 中创建每日定时任务（例如每个交易日 `15:20` 或次日 `08:30` 运行）：
-- 程序：`D:\WorkSpace\market-observatory\.venv\Scripts\python.exe`
+- 程序：`<项目路径>\.venv\Scripts\python.exe`
 - 参数：`run_daily.py --quiet --force`
-- 起始于：`D:\WorkSpace\market-observatory`
+- 起始于：`<项目路径>`
 
 ---
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源，欢迎提 Issue、PR 或扩展新的跨资产比值与量化因子。
 
 *免责声明：本项目所有数据与统计指标均来自公开行情接口的机械化计算，仅供量化研究与市场观察参考，不构成任何投资建议。*

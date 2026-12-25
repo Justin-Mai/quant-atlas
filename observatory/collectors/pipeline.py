@@ -446,8 +446,8 @@ def run_pipeline(
             "force_refresh": force,
             "ok_sources": ok_sources,
             "total_sources": total_sources,
-            "latest_json": str(LATEST_JSON),
-            "report_path": str(report_path),
+            "latest_json": "data/latest.json",
+            "report_path": f"data/reports/{date_str}.md",
         },
         "temperatures": {
             "cn": cn_temp,

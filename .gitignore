@@ -7,3 +7,5 @@ __pycache__/
 Thumbs.db
 *.log
 data/cache/
+data/history/*.json
+*.tmp
