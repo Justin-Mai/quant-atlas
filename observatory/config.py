@@ -129,6 +129,18 @@ RATIO_DEFINITIONS = [
         "encyclopedia_id": "ratio_div_star50",
     },
     {
+        "id": "ratio_div_chinext",
+        "name": "红利 / 创业板指 比值",
+        "en_name": "CSI Dividend / ChiNext Index",
+        "market": "A股",
+        "group": "A股杠铃风格",
+        "num_source": "cn", "num_key": "sh000922", "num_label": "中证红利",
+        "den_source": "cn", "den_key": "sz399006", "den_label": "创业板指",
+        "high_meaning": "高股息红利防御极度占优，创业板成长深度超跌（关注成长赛道估值修复与高低切）",
+        "low_meaning": "创业板景气成长极度强势，红利股息资产遇冷（关注高股息防御回补）",
+        "encyclopedia_id": "ratio_div_chinext",
+    },
+    {
         "id": "ratio_hs300_micro",
         "name": "沪深300 / 微小盘 (中证2000) 比值",
         "en_name": "CSI 300 / CSI 2000 (Micro-Cap)",

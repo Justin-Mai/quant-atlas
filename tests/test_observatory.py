@@ -92,6 +92,7 @@ def test_latest_snapshot() -> None:
     assert len(data["ratios"]) >= 10, f"Expected >=10 ratios, got {len(data['ratios'])}"
     ratio_ids = {r["id"] for r in data["ratios"]}
     assert "ratio_div_star50" in ratio_ids, "Missing 红利/科创50 ratio!"
+    assert "ratio_div_chinext" in ratio_ids, "Missing 红利/创业板指 ratio!"
     assert "ratio_hs300_micro" in ratio_ids, "Missing 沪深300/微小盘 ratio!"
     assert len(data["factors"]["cn"]) >= 7
     assert len(data["factors"]["us"]) >= 5

@@ -324,7 +324,7 @@ def run_pipeline(progress_cb: Optional[Callable[[str, int], None]] = None) -> Di
         us_raw["macro"]["cn_us_10y"] = bond_bundle["cn_us_10y"]
 
     if progress_cb:
-        progress_cb("计算 13 组网红跨资产/风格比值、通道与历史分位", 84)
+        progress_cb(f"计算 {len(RATIO_DEFINITIONS)} 组网红跨资产/风格比值、通道与历史分位", 84)
 
     # Compute all Viral & Cross-Asset Ratios
     source_map = {

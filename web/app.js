@@ -525,8 +525,15 @@ function renderOverview() {
       `).join("")
     : `<div class="card muted">当前所有监控指标均处于历史温和区间，暂无极端警报。</div>`;
 
-  // Featured 4 Signature Ratios
-  const featIds = ["ratio_div_star50", "ratio_hs300_micro", "ratio_rsp_spy", "ratio_copper_gold"];
+  // Featured 4 Signature Ratios (include 红利/科创50 & 红利/创业板指)
+  const featIds = ["ratio_div_star50", "ratio_div_chinext", "ratio_hs300_micro", "ratio_copper_gold"];
+  const totalRatios = (d.ratios || []).length;
+  const gotoBtn = $("#btn-goto-ratios");
+  if (gotoBtn && totalRatios) gotoBtn.textContent = `查看全部 ${totalRatios} 组比值 →`;
+  const allPill = $("#btn-ratio-all-pill");
+  if (allPill && totalRatios) allPill.textContent = `全部 (${totalRatios})`;
+  const rankTitle = $("#ratio-ranking-title");
+  if (rankTitle && totalRatios) rankTitle.textContent = `全部 ${totalRatios} 组比值历史分位数全景排行（红/绿极端值一目了然）`;
   const featRatios = featIds
     .map((id) => (d.ratios || []).find((r) => r.id === id))
     .filter(Boolean);
