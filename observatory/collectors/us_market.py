@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import threading
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -70,14 +72,15 @@ def _cache_path(symbol: str, range_str: str):
 
 
 def fetch_yahoo_chart(
-    session: requests.Session,
+    session: Optional[requests.Session],
     symbol: str,
     range_str: str = "5y",
     interval: str = "1d",
+    force: bool = False,
 ) -> Tuple[Optional[pd.DataFrame], Dict[str, Any]]:
     """Fetch OHLCV daily history from Yahoo Finance v8 chart API with disk cache + 429 backoff."""
     cpath = _cache_path(symbol, range_str)
-    if cpath.exists() and (time.time() - cpath.stat().st_mtime) < CACHE_TTL_SEC:
+    if not force and cpath.exists() and (time.time() - cpath.stat().st_mtime) < CACHE_TTL_SEC:
         try:
             cached = pd.read_csv(cpath)
             if not cached.empty and "close" in cached.columns:
@@ -85,12 +88,13 @@ def fetch_yahoo_chart(
         except Exception:
             pass
 
+    sess = session or _make_yahoo_session()
     last_err = ""
     for attempt in range(4):
         host = YAHOO_HOSTS[attempt % len(YAHOO_HOSTS)]
         url = f"https://{host}/v8/finance/chart/{symbol}"
         try:
-            r = session.get(url, params={"range": range_str, "interval": interval}, timeout=12)
+            r = sess.get(url, params={"range": range_str, "interval": interval}, timeout=12)
             if r.status_code == 429:
                 last_err = "HTTP 429"
                 time.sleep(1.5 * (attempt + 1))
@@ -145,7 +149,9 @@ def fetch_yahoo_chart(
                 continue
             df = pd.DataFrame(rows).drop_duplicates("date", keep="last").sort_values("date").reset_index(drop=True)
             try:
-                df.to_csv(cpath, index=False)
+                tmp = cpath.with_suffix(".csv.tmp")
+                df.to_csv(tmp, index=False)
+                tmp.replace(cpath)
             except Exception:
                 pass
             return df, meta
@@ -263,24 +269,25 @@ def fetch_cnn_fear_greed() -> Dict[str, Any]:
     return {"ok": False, "source": "unavailable", "score": None, "series": [], "sub_indicators": []}
 
 
-def fetch_spy_valuation(session: requests.Session) -> Dict[str, Optional[float]]:
+def fetch_spy_valuation(session: Optional[requests.Session], force: bool = False) -> Dict[str, Optional[float]]:
     """Fetch live SPY trailing PE and dividend yield via Yahoo Finance cookie+crumb quoteSummary."""
     import json
     cpath = YAHOO_CACHE_DIR / "_spy_valuation.json"
-    if cpath.exists() and (time.time() - cpath.stat().st_mtime) < CACHE_TTL_SEC:
+    if not force and cpath.exists() and (time.time() - cpath.stat().st_mtime) < CACHE_TTL_SEC:
         try:
             return json.loads(cpath.read_text(encoding="utf-8"))
         except Exception:
             pass
 
+    sess = session or _make_yahoo_session()
     out: Dict[str, Optional[float]] = {"pe": None, "yield_pct": None}
     try:
-        session.get("https://fc.yahoo.com", timeout=8)
-        cr = session.get("https://query1.finance.yahoo.com/v1/test/getcrumb", timeout=8)
+        sess.get("https://fc.yahoo.com", timeout=8)
+        cr = sess.get("https://query1.finance.yahoo.com/v1/test/getcrumb", timeout=8)
         if cr.status_code != 200 or not cr.text.strip():
             return out
         crumb = cr.text.strip()
-        r = session.get(
+        r = sess.get(
             "https://query1.finance.yahoo.com/v10/finance/quoteSummary/SPY",
             params={"modules": "summaryDetail", "crumb": crumb},
             timeout=10,
@@ -294,7 +301,9 @@ def fetch_spy_valuation(session: requests.Session) -> Dict[str, Optional[float]]
             if yld_raw is not None:
                 out["yield_pct"] = round(float(yld_raw) * 100.0, 2)
             if out["pe"] is not None:
-                cpath.write_text(json.dumps(out), encoding="utf-8")
+                tmp = cpath.with_suffix(".json.tmp")
+                tmp.write_text(json.dumps(out), encoding="utf-8")
+                tmp.replace(cpath)
                 return out
     except Exception:
         pass
@@ -306,9 +315,8 @@ def fetch_spy_valuation(session: requests.Session) -> Dict[str, Optional[float]]
     return out
 
 
-def collect_us_market(progress_cb=None) -> Dict[str, Any]:
-    """Collect all US indices, macro assets, 11 GICS sectors, Smart Beta factors, and CNN Fear & Greed."""
-    session = _make_yahoo_session()
+def collect_us_market(progress_cb=None, force: bool = False) -> Dict[str, Any]:
+    """Collect all US indices, macro assets, 11 GICS sectors, Smart Beta factors, and CNN Fear & Greed concurrently."""
     dfs_indices: Dict[str, pd.DataFrame] = {}
     dfs_macro: Dict[str, pd.DataFrame] = {}
     dfs_factors: Dict[str, pd.DataFrame] = {}
@@ -316,66 +324,88 @@ def collect_us_market(progress_cb=None) -> Dict[str, Any]:
 
     ok_count = 0
     total_count = 0
+    _tls = threading.local()
+    _rate_lock = threading.Lock()
+    _last_net_ts = [0.0]
 
-    def _pull_dict(mapping: Dict[str, Dict[str, Any]], target: Dict[str, pd.DataFrame]) -> None:
-        nonlocal ok_count, total_count
-        for key, cfg in mapping.items():
-            total_count += 1
-            df, meta = fetch_yahoo_chart(session, cfg["symbol"], range_str="5y", interval="1d")
-            if df is not None and not df.empty:
-                target[key] = df
-                ok_count += 1
-            if not meta.get("cached"):
-                time.sleep(0.25)
+    def _get_session() -> requests.Session:
+        sess = getattr(_tls, "session", None)
+        if sess is None:
+            sess = _make_yahoo_session()
+            _tls.session = sess
+        return sess
 
-    if progress_cb:
-        progress_cb("采集美股核心宽基与风格 ETF（5年日线）", 48)
-    _pull_dict(US_INDICES, dfs_indices)
+    def _fetch_job(bucket: str, key: str, symbol: str, range_str: str):
+        # Pace only actual outbound Yahoo requests to stay comfortably below 429 limits
+        cpath = _cache_path(symbol, range_str)
+        is_cached = not force and cpath.exists() and (time.time() - cpath.stat().st_mtime) < CACHE_TTL_SEC
+        if not is_cached:
+            with _rate_lock:
+                wait = 0.14 - (time.time() - _last_net_ts[0])
+                if wait > 0:
+                    time.sleep(wait)
+                _last_net_ts[0] = time.time()
+        df, meta = fetch_yahoo_chart(_get_session(), symbol, range_str=range_str, interval="1d", force=force)
+        return bucket, key, df, meta
 
-    if progress_cb:
-        progress_cb("采集美债收益率、VIX期限、信用债与大宗商品", 58)
-    _pull_dict(US_MACRO_ASSETS, dfs_macro)
-
-    if progress_cb:
-        progress_cb("采集美股 Smart Beta 量化因子与 11 大行业板块", 68)
+    jobs: List[Tuple[str, str, str, str]] = []
+    for key, cfg in US_INDICES.items():
+        jobs.append(("idx", key, cfg["symbol"], "5y"))
+    for key, cfg in US_MACRO_ASSETS.items():
+        jobs.append(("macro", key, cfg["symbol"], "5y"))
     for item in US_FACTOR_ETFS:
-        total_count += 1
-        sym = item["symbol"]
-        if item["key"] in dfs_indices:
-            dfs_factors[item["key"]] = dfs_indices[item["key"]]
-            ok_count += 1
-        else:
-            df, meta = fetch_yahoo_chart(session, sym, range_str="5y", interval="1d")
-            if df is not None and not df.empty:
-                dfs_factors[item["key"]] = df
-                ok_count += 1
-            if not meta.get("cached"):
-                time.sleep(0.25)
-
+        if item["key"] not in US_INDICES:
+            jobs.append(("factor", item["key"], item["symbol"], "5y"))
     for sec in US_SECTOR_ETFS:
-        total_count += 1
-        df, meta = fetch_yahoo_chart(session, sec["symbol"], range_str="2y", interval="1d")
-        if df is not None and not df.empty:
-            dfs_sectors[sec["symbol"]] = df
-            ok_count += 1
-        if not meta.get("cached"):
-            time.sleep(0.25)
+        jobs.append(("sector", sec["symbol"], sec["symbol"], "2y"))
 
-    # CNN Fear & Greed
     if progress_cb:
-        progress_cb("采集 CNN 美股恐慌与贪婪指数及 7 大情绪分项", 75)
-    total_count += 1
-    fear_greed = fetch_cnn_fear_greed()
-    if fear_greed.get("ok"):
-        ok_count += 1
+        progress_cb("并发采集美股宽基/宏观/因子/11大行业与 CNN 恐慌贪婪指数", 56)
 
-    # Live S&P 500 PE & Dividend Yield (Yahoo crumb)
-    total_count += 1
-    spy_val = fetch_spy_valuation(session)
-    spx_pe = spy_val.get("pe")
-    spy_yield = spy_val.get("yield_pct")
-    if spx_pe is not None:
-        ok_count += 1
+    total_count += len(US_INDICES) + len(US_MACRO_ASSETS) + len(US_FACTOR_ETFS) + len(US_SECTOR_ETFS) + 2
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        fg_future = pool.submit(fetch_cnn_fear_greed)
+        spy_future = pool.submit(fetch_spy_valuation, None, force)
+        chart_futures = [pool.submit(_fetch_job, *j) for j in jobs]
+
+        for fut in as_completed(chart_futures):
+            try:
+                bucket, key, df, _ = fut.result()
+                if df is not None and not df.empty:
+                    if bucket == "idx":
+                        dfs_indices[key] = df
+                    elif bucket == "macro":
+                        dfs_macro[key] = df
+                    elif bucket == "factor":
+                        dfs_factors[key] = df
+                    elif bucket == "sector":
+                        dfs_sectors[key] = df
+                    ok_count += 1
+            except Exception:
+                pass
+
+        # Reuse overlapping factor ETFs already fetched in US_INDICES (IWF, SCHD)
+        for item in US_FACTOR_ETFS:
+            if item["key"] in dfs_indices and item["key"] not in dfs_factors:
+                dfs_factors[item["key"]] = dfs_indices[item["key"]]
+                ok_count += 1
+
+        try:
+            fear_greed = fg_future.result()
+        except Exception:
+            fear_greed = {"ok": False, "source": "unavailable", "score": None, "series": [], "sub_indicators": []}
+        if fear_greed.get("ok"):
+            ok_count += 1
+
+        try:
+            spy_val = spy_future.result()
+        except Exception:
+            spy_val = {"pe": None, "yield_pct": None}
+        spx_pe = spy_val.get("pe")
+        spy_yield = spy_val.get("yield_pct")
+        if spx_pe is not None:
+            ok_count += 1
 
     # Build Technical Profiles for core US indices
     tech_profiles: List[Dict[str, Any]] = []

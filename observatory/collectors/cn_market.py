@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import re
 import socket
 import time
@@ -44,10 +45,11 @@ def _cached_df(
     loader: Callable[[], pd.DataFrame],
     ttl: int = CN_MACRO_TTL,
     allow_live: bool = True,
+    force: bool = False,
 ) -> Optional[pd.DataFrame]:
     """Fetch an AKShare DataFrame with disk CSV cache + stale fallback."""
     cpath = CN_CACHE_DIR / f"{name}.csv"
-    if cpath.exists() and (time.time() - cpath.stat().st_mtime) < ttl:
+    if not force and cpath.exists() and (time.time() - cpath.stat().st_mtime) < ttl:
         try:
             df = pd.read_csv(cpath)
             if not df.empty:
@@ -59,7 +61,9 @@ def _cached_df(
             df = loader()
             if df is not None and not df.empty:
                 try:
-                    df.to_csv(cpath, index=False)
+                    tmp = cpath.with_suffix(".csv.tmp")
+                    df.to_csv(tmp, index=False)
+                    tmp.replace(cpath)
                 except Exception:
                     pass
                 return df
@@ -180,14 +184,15 @@ def _fetch_tencent_hist(session: requests.Session, tx_code: str, bars: int = 150
 
 
 def fetch_cn_index_daily(
-    cn_session: requests.Session,
-    yf_session: requests.Session,
+    cn_session: Optional[requests.Session],
+    yf_session: Optional[requests.Session],
     key: str,
     cfg: Dict[str, Any],
+    force: bool = False,
 ) -> Optional[pd.DataFrame]:
     """Multi-source official-first daily history fetcher (CSIndex/CNI -> Yahoo -> Sina -> Tencent) + CSV cache."""
     cpath = CN_CACHE_DIR / f"idx_{key}.csv"
-    if cpath.exists() and (time.time() - cpath.stat().st_mtime) < CN_INDEX_TTL:
+    if not force and cpath.exists() and (time.time() - cpath.stat().st_mtime) < CN_INDEX_TTL:
         try:
             cached = pd.read_csv(cpath)
             if _is_fresh(cached):
@@ -195,24 +200,29 @@ def fetch_cn_index_daily(
         except Exception:
             pass
 
+    local_cn = cn_session or _direct_session()
+    local_yf = yf_session or _make_yahoo_session()
+
     df = None
     if cfg.get("csindex"):
         df = _fetch_csindex_hist(cfg["csindex"])
     elif cfg.get("cni"):
         df = _fetch_cni_hist(cfg["cni"])
     elif cfg.get("yahoo"):
-        df, _ = fetch_yahoo_chart(yf_session, cfg["yahoo"], range_str="5y", interval="1d")
+        df, _ = fetch_yahoo_chart(local_yf, cfg["yahoo"], range_str="5y", interval="1d", force=force)
         if not _is_fresh(df):
             df = None
 
     if df is None and cfg.get("sina_code"):
         df = _fetch_sina_hist(cfg["sina_code"])
     if df is None and cfg.get("tx_code"):
-        df = _fetch_tencent_hist(cn_session, cfg["tx_code"])
+        df = _fetch_tencent_hist(local_cn, cfg["tx_code"])
 
     if df is not None and not df.empty:
         try:
-            df.to_csv(cpath, index=False)
+            tmp = cpath.with_suffix(".csv.tmp")
+            df.to_csv(tmp, index=False)
+            tmp.replace(cpath)
         except Exception:
             pass
         return df
@@ -262,24 +272,33 @@ def _parse_cn_month(text: str) -> str:
     return str(text)
 
 
-def collect_cn_market(progress_cb=None) -> Dict[str, Any]:
+def collect_cn_market(progress_cb=None, force: bool = False) -> Dict[str, Any]:
     """Collect A-share indices, valuation, macro, sentiment, breadth, industry heatmap, and style factors."""
     socket.setdefaulttimeout(20)
     cn_session = _direct_session()
-    yf_session = _make_yahoo_session()
     dfs_indices: Dict[str, pd.DataFrame] = {}
     ok_count = 0
     total_count = 0
 
-    # 1. All A-share & HK daily K-lines via Official CSIndex + CNI + Yahoo (7-year history!)
+    # 1. Parallel fetch of all A-share & HK daily K-lines via Official CSIndex + CNI + Yahoo (7-year history!)
     if progress_cb:
-        progress_cb("采集大A与港股 15 只核心宽基/风格指数（中证/国证官方7年日线）", 10)
-    for key, cfg in CN_INDICES.items():
-        total_count += 1
-        df = fetch_cn_index_daily(cn_session, yf_session, key, cfg)
-        if df is not None and not df.empty:
-            dfs_indices[key] = df
-            ok_count += 1
+        progress_cb("并发采集大A与港股 15 只核心宽基/风格指数（中证/国证官方7年日线）", 12)
+
+    def _pull_one_idx(item):
+        k, cfg = item
+        return k, fetch_cn_index_daily(None, None, k, cfg, force=force)
+
+    total_count += len(CN_INDICES)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futs = [pool.submit(_pull_one_idx, item) for item in CN_INDICES.items()]
+        for fut in as_completed(futs):
+            try:
+                k, df = fut.result()
+                if df is not None and not df.empty:
+                    dfs_indices[k] = df
+                    ok_count += 1
+            except Exception:
+                pass
 
     # Technical profiles for core CN & HK indices
     tech_profiles: List[Dict[str, Any]] = []
@@ -307,7 +326,7 @@ def collect_cn_market(progress_cb=None) -> Dict[str, Any]:
     bond_bundle: Dict[str, Any] = {}
     cn_bond_df: Optional[pd.DataFrame] = None
     try:
-        bdf = _cached_df("bond_zh_us_yield", lambda: ak.bond_zh_us_yield_em(start_date="20200101"))
+        bdf = _cached_df("bond_zh_us_yield", lambda: ak.bond_zh_us_yield_em(start_date="20200101"), force=force)
         if bdf is not None and not bdf.empty:
             bdf = bdf.copy()
             bdf["date"] = bdf["日期"].astype(str).str[:10]
@@ -357,7 +376,7 @@ def collect_cn_market(progress_cb=None) -> Dict[str, Any]:
     # 2b. China M1-M2 Money Supply Scissors
     total_count += 1
     try:
-        mdf = _cached_df("money_supply_em", ak.macro_china_money_supply_em)
+        mdf = _cached_df("money_supply_em", ak.macro_china_money_supply_em, force=force)
         if mdf is not None and not mdf.empty:
             mdf = mdf.copy()
             mdf["ym"] = mdf["月份"].map(_parse_cn_month)
@@ -381,36 +400,72 @@ def collect_cn_market(progress_cb=None) -> Dict[str, Any]:
     except Exception:
         pass
 
-    # 2c. Margin Financing Balance (沪深两融余额)
+    # 2c. Margin Financing Balance & Maintenance Collateral Ratio (Primary: CSFC stock_margin_account_info, up-to-date!)
     total_count += 1
+    margin_done = False
     try:
-        sh_m = _cached_df("margin_sse_js", ak.stock_margin_sse_js)
-        sz_m = _cached_df("margin_szse_js", ak.stock_margin_szse_js)
-        if sh_m is not None and sz_m is not None:
-            sh_m = sh_m.copy()
-            sz_m = sz_m.copy()
-            sh_m["date"] = sh_m["日期"].astype(str).str[:10]
-            sz_m["date"] = sz_m["日期"].astype(str).str[:10]
-            sh_m["sh_rz"] = pd.to_numeric(sh_m["融资余额"], errors="coerce") / 1e8
-            sz_m["sz_rz"] = pd.to_numeric(sz_m["融资余额"], errors="coerce") / 1e8
-            mg = pd.merge(sh_m[["date", "sh_rz"]], sz_m[["date", "sz_rz"]], on="date", how="inner").sort_values("date")
-            mg["total_yi"] = mg["sh_rz"] + mg["sz_rz"]
-            mg = mg.dropna(subset=["total_yi"]).tail(750)
-            if not mg.empty:
-                latest_yi = safe_float(mg["total_yi"].iloc[-1], 1)
-                chg_5d_yi = round(float(mg["total_yi"].iloc[-1] - mg["total_yi"].iloc[-6]), 1) if len(mg) >= 6 else None
+        maf = _cached_df("margin_account_info", ak.stock_margin_account_info, ttl=3600 * 4, force=force)
+        if maf is not None and not maf.empty and "融资余额" in maf.columns:
+            maf = maf.copy()
+            maf["date"] = maf["日期"].astype(str).str[:10]
+            maf["rz_yi"] = pd.to_numeric(maf["融资余额"], errors="coerce")
+            maf["rq_yi"] = pd.to_numeric(maf["融券余额"], errors="coerce") if "融券余额" in maf.columns else 0.0
+            maf["collateral"] = pd.to_numeric(maf["平均维持担保比例"], errors="coerce") if "平均维持担保比例" in maf.columns else pd.NA
+            maf = maf.dropna(subset=["rz_yi"]).drop_duplicates("date", keep="last").sort_values("date").tail(750)
+            if not maf.empty and _is_fresh(maf, max_age_days=25):
+                latest_yi = safe_float(maf["rz_yi"].iloc[-1], 1)
+                chg_5d_yi = round(float(maf["rz_yi"].iloc[-1] - maf["rz_yi"].iloc[-6]), 1) if len(maf) >= 6 else None
+                coll_clean = maf.dropna(subset=["collateral"])
+                coll_latest = safe_float(coll_clean["collateral"].iloc[-1], 1) if not coll_clean.empty else None
                 valuation["margin"] = {
-                    "name": "沪深两市融资余额 (亿元)",
-                    "date": str(mg["date"].iloc[-1]),
+                    "name": "全市场融资余额 (亿元)",
+                    "date": str(maf["date"].iloc[-1]),
                     "latest": latest_yi,
+                    "rq_yi": safe_float(maf["rq_yi"].iloc[-1], 2),
+                    "collateral_ratio": coll_latest,
+                    "collateral_pct": percentile_rank(coll_clean["collateral"]) if len(coll_clean) > 10 else None,
                     "chg_5d_yi": chg_5d_yi,
-                    "chg_20d_pct": pct_return(mg["total_yi"], 20),
-                    "percentile": percentile_rank(mg["total_yi"]),
-                    "series": downsample_series(mg["date"].tolist(), mg["total_yi"].tolist(), max_points=400),
+                    "chg_20d_pct": pct_return(maf["rz_yi"], 20),
+                    "percentile": percentile_rank(maf["rz_yi"]),
+                    "source": "中证金融 (官方日频)",
+                    "series": downsample_series(maf["date"].tolist(), maf["rz_yi"].tolist(), max_points=400),
+                    "collateral_series": downsample_series(coll_clean["date"].tolist(), coll_clean["collateral"].tolist(), max_points=400) if not coll_clean.empty else [],
                 }
+                margin_done = True
                 ok_count += 1
     except Exception:
         pass
+
+    if not margin_done:
+        try:
+            sh_m = _cached_df("margin_sse_js", ak.stock_margin_sse_js, force=force)
+            sz_m = _cached_df("margin_szse_js", ak.stock_margin_szse_js, force=force)
+            if sh_m is not None and sz_m is not None:
+                sh_m = sh_m.copy()
+                sz_m = sz_m.copy()
+                sh_m["date"] = sh_m["日期"].astype(str).str[:10]
+                sz_m["date"] = sz_m["日期"].astype(str).str[:10]
+                sh_m["sh_rz"] = pd.to_numeric(sh_m["融资余额"], errors="coerce") / 1e8
+                sz_m["sz_rz"] = pd.to_numeric(sz_m["融资余额"], errors="coerce") / 1e8
+                mg = pd.merge(sh_m[["date", "sh_rz"]], sz_m[["date", "sz_rz"]], on="date", how="inner").sort_values("date")
+                mg["total_yi"] = mg["sh_rz"] + mg["sz_rz"]
+                mg = mg.dropna(subset=["total_yi"]).tail(750)
+                if not mg.empty:
+                    latest_yi = safe_float(mg["total_yi"].iloc[-1], 1)
+                    chg_5d_yi = round(float(mg["total_yi"].iloc[-1] - mg["total_yi"].iloc[-6]), 1) if len(mg) >= 6 else None
+                    valuation["margin"] = {
+                        "name": "沪深两市融资余额 (亿元)",
+                        "date": str(mg["date"].iloc[-1]),
+                        "latest": latest_yi,
+                        "chg_5d_yi": chg_5d_yi,
+                        "chg_20d_pct": pct_return(mg["total_yi"], 20),
+                        "percentile": percentile_rank(mg["total_yi"]),
+                        "source": "上交所/深交所",
+                        "series": downsample_series(mg["date"].tolist(), mg["total_yi"].tolist(), max_points=400),
+                    }
+                    ok_count += 1
+        except Exception:
+            pass
 
     # 2d. Equity Risk Premium (Primary: Legulegu 10Y; Built-in Official Fallback: CSIndex CSI300 PE + CN10Y 7Y!)
     if progress_cb:
@@ -419,7 +474,7 @@ def collect_cn_market(progress_cb=None) -> Dict[str, Any]:
     total_count += 1
     erp_done = False
     try:
-        df = _cached_df("ebs_lg", ak.stock_ebs_lg, allow_live=legu_alive)
+        df = _cached_df("ebs_lg", ak.stock_ebs_lg, allow_live=legu_alive, force=force)
         if df is not None and "股债利差" in df.columns:
             df = df.dropna(subset=["股债利差"]).copy()
             df["date"] = df["日期"].astype(str).str[:10]
@@ -480,7 +535,7 @@ def collect_cn_market(progress_cb=None) -> Dict[str, Any]:
     # 2e. Buffett Indicator, Below Net Asset, Congestion, High-Low (Legulegu with cache + official turnover-share fallback)
     total_count += 1
     try:
-        df = _cached_df("buffett_lg", ak.stock_buffett_index_lg, allow_live=legu_alive)
+        df = _cached_df("buffett_lg", ak.stock_buffett_index_lg, allow_live=legu_alive, force=force)
         if df is not None and "总市值" in df.columns:
             df = df.dropna(subset=["总市值", "GDP"]).copy()
             df["date"] = df["日期"].astype(str).str[:10]
@@ -506,7 +561,7 @@ def collect_cn_market(progress_cb=None) -> Dict[str, Any]:
 
     total_count += 1
     try:
-        df = _cached_df("below_net_lg", lambda: ak.stock_a_below_net_asset_statistics(symbol="全部A股"), allow_live=legu_alive)
+        df = _cached_df("below_net_lg", lambda: ak.stock_a_below_net_asset_statistics(symbol="全部A股"), allow_live=legu_alive, force=force)
         if df is not None and "below_net_asset_ratio" in df.columns:
             df = df.dropna(subset=["below_net_asset_ratio"]).copy()
             df["date"] = df["date"].astype(str).str[:10]
@@ -529,26 +584,28 @@ def collect_cn_market(progress_cb=None) -> Dict[str, Any]:
     total_count += 1
     cong_done = False
     try:
-        df = _cached_df("congestion_lg", ak.stock_a_congestion_lg, allow_live=legu_alive)
+        df = _cached_df("congestion_lg", ak.stock_a_congestion_lg, allow_live=legu_alive, force=force)
         if df is not None and "congestion" in df.columns:
             df = df.dropna(subset=["congestion"]).copy()
             df["date"] = df["date"].astype(str).str[:10]
             df["cong_pct"] = pd.to_numeric(df["congestion"], errors="coerce") * 100.0
             df = df.dropna(subset=["cong_pct"]).sort_values("date")
-            recent_5y = df.tail(1250)
-            valuation["congestion"] = {
-                "name": "A股大盘拥挤度 (头部5%成交占比)",
-                "date": str(df["date"].iloc[-1]),
-                "latest": safe_float(df["cong_pct"].iloc[-1], 2),
-                "percentile": percentile_rank(recent_5y["cong_pct"]),
-                "series": downsample_series(recent_5y["date"].tolist(), recent_5y["cong_pct"].tolist(), max_points=500),
-            }
-            cong_done = True
-            ok_count += 1
+            if not df.empty and _is_fresh(df, max_age_days=21):
+                recent_5y = df.tail(1250)
+                valuation["congestion"] = {
+                    "name": "A股大盘拥挤度 (头部5%成交占比)",
+                    "date": str(df["date"].iloc[-1]),
+                    "latest": safe_float(df["cong_pct"].iloc[-1], 2),
+                    "percentile": percentile_rank(recent_5y["cong_pct"]),
+                    "source": "乐咕乐股",
+                    "series": downsample_series(recent_5y["date"].tolist(), recent_5y["cong_pct"].tolist(), max_points=500),
+                }
+                cong_done = True
+                ok_count += 1
     except Exception:
         pass
 
-    # Fallback congestion from Official CSIndex: 沪深300 成交额占全A(中证全指)比例!
+    # Official CSIndex fallback when legulegu congestion stops updating (>21d stale): 沪深300 / 中证全指 成交额占比
     if not cong_done and "sh000300" in dfs_indices and "sh000985" in dfs_indices:
         try:
             a3 = dfs_indices["sh000300"][["date", "amount_yi"]].dropna().rename(columns={"amount_yi": "a300"})
@@ -557,12 +614,14 @@ def collect_cn_market(progress_cb=None) -> Dict[str, Any]:
             m = m[m["aall"] > 0]
             if len(m) > 60:
                 m["pct"] = m["a300"] / m["aall"] * 100.0
+                recent_5y = m.tail(1250)
                 valuation["congestion"] = {
-                    "name": "A股大盘成交拥挤度 (沪深300/全A成交比)",
+                    "name": "大盘成交拥挤度 (沪深300/全A成交比)",
                     "date": str(m["date"].iloc[-1]),
                     "latest": safe_float(m["pct"].iloc[-1], 2),
-                    "percentile": percentile_rank(m["pct"]),
-                    "series": downsample_series(m["date"].tolist(), m["pct"].tolist(), max_points=500),
+                    "percentile": percentile_rank(recent_5y["pct"]),
+                    "source": "中证指数官方 (沪深300/中证全指)",
+                    "series": downsample_series(recent_5y["date"].tolist(), recent_5y["pct"].tolist(), max_points=500),
                 }
                 ok_count += 1
         except Exception:
@@ -570,7 +629,7 @@ def collect_cn_market(progress_cb=None) -> Dict[str, Any]:
 
     total_count += 1
     try:
-        df = _cached_df("high_low_lg", lambda: ak.stock_a_high_low_statistics(symbol="all"), ttl=3600, allow_live=legu_alive)
+        df = _cached_df("high_low_lg", lambda: ak.stock_a_high_low_statistics(symbol="all"), ttl=3600, allow_live=legu_alive, force=force)
         if df is not None and "high20" in df.columns:
             df = df.dropna(subset=["high20", "low20"]).copy()
             df["date"] = df["date"].astype(str).str[:10]
@@ -599,24 +658,45 @@ def collect_cn_market(progress_cb=None) -> Dict[str, Any]:
     except Exception:
         pass
 
-    # 2f. Index Valuation Matrix: Combine Official CSIndex 7Y PE Percentiles + CSIndex Dividend Yield + Legulegu PB!
+    # 2f. Index Valuation Matrix: Official CSIndex 7Y PE Percentiles + ALL 10 CSIndex Dividend Yields + Legulegu PB!
+    cs_div_specs = [
+        ("000922", "中证红利"),
+        ("H30269", "红利低波"),
+        ("000688", "科创50"),
+        ("000300", "沪深300"),
+        ("000016", "上证50"),
+        ("000905", "中证500"),
+        ("000852", "中证1000"),
+        ("932000", "中证2000"),
+        ("000985", "中证全指"),
+        ("000001", "上证指数"),
+    ]
     cs_div_cache: Dict[str, Dict[str, Any]] = {}
-    for code, cname in [("000922", "中证红利"), ("000688", "科创50"), ("000300", "沪深300"), ("000016", "上证50"), ("000905", "中证500"), ("000852", "中证1000")]:
-        total_count += 1
-        try:
-            cdf = _cached_df(f"csindex_val_{code}", lambda c=code: ak.index_value_csindex(symbol=c))
-            if cdf is not None and not cdf.empty:
-                last = cdf.iloc[-1]
-                cs_div_cache[code] = {
-                    "name": cname,
-                    "code": code,
-                    "date": str(last["日期"])[:10],
-                    "pe": safe_float(last.get("市盈率1"), 2),
-                    "div_yield": safe_float(last.get("股息率1"), 2),
-                }
-                ok_count += 1
-        except Exception:
-            pass
+    total_count += len(cs_div_specs)
+
+    def _pull_cs_div(pair):
+        code, cname = pair
+        cdf = _cached_df(f"csindex_val_{code}", lambda c=code: ak.index_value_csindex(symbol=c), force=force)
+        if cdf is not None and not cdf.empty:
+            last = cdf.iloc[-1]
+            return code, {
+                "name": cname,
+                "code": code,
+                "date": str(last["日期"])[:10],
+                "pe": safe_float(last.get("市盈率1"), 2),
+                "div_yield": safe_float(last.get("股息率1"), 2),
+            }
+        return code, None
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for fut in as_completed([pool.submit(_pull_cs_div, pair) for pair in cs_div_specs]):
+            try:
+                code, info = fut.result()
+                if info:
+                    cs_div_cache[code] = info
+                    ok_count += 1
+            except Exception:
+                pass
 
     # Dividend Yield - CN10Y spread
     zzhl_div = (cs_div_cache.get("000922") or {}).get("div_yield")
@@ -634,7 +714,7 @@ def collect_cn_market(progress_cb=None) -> Dict[str, Any]:
     pb_map: Dict[str, Dict[str, Any]] = {}
     for lg_name in ["沪深300", "上证50", "中证500", "中证1000"]:
         try:
-            pb_df = _cached_df(f"pb_lg_{lg_name}", lambda n=lg_name: ak.stock_index_pb_lg(symbol=n), allow_live=legu_alive)
+            pb_df = _cached_df(f"pb_lg_{lg_name}", lambda n=lg_name: ak.stock_index_pb_lg(symbol=n), allow_live=legu_alive, force=force)
             if pb_df is not None and "市净率" in pb_df.columns:
                 pb_s = pd.to_numeric(pb_df["市净率"], errors="coerce").dropna()
                 if len(pb_s) > 10:
@@ -642,19 +722,19 @@ def collect_cn_market(progress_cb=None) -> Dict[str, Any]:
         except Exception:
             pass
 
-    # Build rich 10-index valuation table directly from Official CSIndex 7-year rolling PE!
+    # Build rich 10-index valuation table directly from Official CSIndex 7-year rolling PE & dividend yields!
     index_val_table: List[Dict[str, Any]] = []
     val_specs = [
         ("sh000300", "沪深300", "000300"),
         ("sh000016", "上证50", "000016"),
         ("sh000905", "中证500", "000905"),
         ("sh000852", "中证1000", "000852"),
-        ("csi932000", "中证2000", None),
+        ("csi932000", "中证2000", "932000"),
         ("sh000922", "中证红利", "000922"),
-        ("csiH30269", "红利低波", None),
+        ("csiH30269", "红利低波", "H30269"),
         ("sh000688", "科创50", "000688"),
-        ("sh000985", "中证全指", None),
-        ("sh000001", "上证指数", None),
+        ("sh000985", "中证全指", "000985"),
+        ("sh000001", "上证指数", "000001"),
     ]
     for idx_key, label, cs_code in val_specs:
         df = dfs_indices.get(idx_key)

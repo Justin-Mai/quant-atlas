@@ -13,6 +13,7 @@ from observatory.collectors.pipeline import run_pipeline
 def main() -> None:
     parser = argparse.ArgumentParser(description="Quant Atlas · 每日大A+美股全景指标统计与复盘脚本")
     parser.add_argument("--quiet", action="store_true", help="减少控制台进度输出")
+    parser.add_argument("--force", action="store_true", help="忽略本地缓存 TTL，强制拉取最新实时行情")
     args = parser.parse_args()
 
     def on_progress(stage: str, pct: int) -> None:
@@ -22,7 +23,7 @@ def main() -> None:
     print("=" * 64)
     print("  Quant Atlas · 大A + 美股全景指标与因子观测台 (Daily Pipeline)")
     print("=" * 64)
-    result = run_pipeline(progress_cb=on_progress)
+    result = run_pipeline(progress_cb=on_progress, force=args.force)
     meta = result.get("meta", {})
     cn_t = result.get("temperatures", {}).get("cn", {})
     us_t = result.get("temperatures", {}).get("us", {})

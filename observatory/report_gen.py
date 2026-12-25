@@ -41,9 +41,9 @@ def generate_daily_markdown(payload: Dict[str, Any], out_path: Path) -> str:
     lines: List[str] = [
         f"# Quant Atlas · 大A + 美股全景指标每日观测报告 ({meta.get('date', '')})",
         "",
-        f"> 生成时间：`{meta.get('generated_at', '')}` ｜ 成功数据源：`{meta.get('ok_sources', 0)}/{meta.get('total_sources', 0)}`",
+        f"> 生成时间：`{meta.get('generated_at', '')}` ｜ 成功数据源：`{meta.get('ok_sources', 0)}/{meta.get('total_sources', 0)}` ｜ 耗时：`{meta.get('duration_sec', '—')}s`",
         "",
-        "## 一、双市场综合温度计",
+        "## 一、双市场综合温度计与跨市场诊断",
         "",
         "| 市场 | 综合温度 (0~100°) | 状态评级 | 核心解读 |",
         "| :--- | :---: | :--- | :--- |",
@@ -51,6 +51,12 @@ def generate_daily_markdown(payload: Dict[str, Any], out_path: Path) -> str:
         f"| **美国股市** | **{us_t.get('score', '—')}°** | {us_t.get('grade', '—')} | {us_t.get('summary', '')} |",
         "",
     ]
+    regime = payload.get("regime") or {}
+    if regime.get("headline"):
+        lines.extend([
+            f"- **中美共振结论**：**{regime['headline']}** — {regime.get('stance', '')}",
+            "",
+        ])
 
     if alerts:
         lines.extend([
@@ -133,10 +139,12 @@ def generate_daily_markdown(payload: Dict[str, Any], out_path: Path) -> str:
     # Short-term Sentiment
     cn_sent = cn.get("sentiment", {})
     fg = us.get("fear_greed", {})
+    mg = cn_val.get("margin") or {}
     lines.extend([
         "## 五、短线情绪与市场宽度",
         "",
         f"- **大A涨跌停情绪 ({cn_sent.get('date', '—')})**：涨停 `{cn_sent.get('zt_count', '—')}` 家 ｜ 跌停 `{cn_sent.get('dt_count', '—')}` 家 ｜ 炸板 `{cn_sent.get('zb_count', '—')}` 家 ｜ 封板率 `{_fmt(cn_sent.get('seal_rate'), '%', 1)}` ｜ 最高连板 `{cn_sent.get('max_lb', '—')}` 板",
+        f"- **大A两融杠杆 ({mg.get('date', '—')})**：融资余额 `{_fmt(mg.get('latest'), ' 亿', 1)}`（5日 `{_fmt(mg.get('chg_5d_yi'), ' 亿', 1)}`）｜ 平均维持担保比例 `{_fmt(mg.get('collateral_ratio'), '%', 1)}`",
         f"- **大A市场宽度 ({(cn_val.get('high_low') or {}).get('date', '—')})**：创20日新高 `{(cn_val.get('high_low') or {}).get('high20', '—')}` 家 vs 新低 `{(cn_val.get('high_low') or {}).get('low20', '—')}` 家；创60日新高 `{(cn_val.get('high_low') or {}).get('high60', '—')}` 家 vs 新低 `{(cn_val.get('high_low') or {}).get('low60', '—')}` 家",
         f"- **CNN 美股恐慌与贪婪指数 ({fg.get('date', '—')})**：**{_fmt(fg.get('score'), '', 1)}** ({fg.get('rating_cn', fg.get('rating', '—'))}) ｜ 前日 `{_fmt(fg.get('previous_close'), '', 1)}` ｜ 1周前 `{_fmt(fg.get('previous_1_week'), '', 1)}` ｜ 1月前 `{_fmt(fg.get('previous_1_month'), '', 1)}`",
         "",
@@ -149,14 +157,15 @@ def generate_daily_markdown(payload: Dict[str, Any], out_path: Path) -> str:
         lines.extend([
             "## 六、量化风格因子多周期表现",
             "",
-            "| 市场 | 风格/因子 | 20日收益 | 60日收益 | 1年收益 | 1年超额 | 1年夏普 | 最大回撤 |",
-            "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
+            "| 市场 | 风格/因子 | 20日收益 | 60日收益 | 1年收益 | 1年超额 | 夏普 | 索提诺 | 卡玛 | 最大回撤 |",
+            "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
         ])
         for row in cn_factors + us_factors:
             lines.append(
                 f"| {row['market']} | **{row['name']}** | {_fmt_pct_signed(row['ret_20d'])} | "
                 f"{_fmt_pct_signed(row['ret_60d'])} | {_fmt_pct_signed(row['ret_250d'])} | "
-                f"{_fmt_pct_signed(row['excess_250d'])} | {_fmt(row['sharpe_1y'])} | {_fmt(row['max_dd_1y'], '%')} |"
+                f"{_fmt_pct_signed(row['excess_250d'])} | {_fmt(row['sharpe_1y'])} | "
+                f"{_fmt(row.get('sortino_1y'))} | {_fmt(row.get('calmar_1y'))} | {_fmt(row['max_dd_1y'], '%')} |"
             )
         lines.append("")
 

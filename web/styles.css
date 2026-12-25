@@ -5,6 +5,7 @@
    ========================================================================== */
 
 :root {
+  color-scheme: dark;
   --font-display: "Newsreader", "Noto Serif SC", "Songti SC", Georgia, serif;
   --font-sans: "Plus Jakarta Sans", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Code", "Consolas", monospace;
@@ -52,6 +53,7 @@
 }
 
 :root[data-theme="light"] {
+  color-scheme: light;
   --bg-canvas: #f4efe6;
   --bg-surface: #fffdf9;
   --bg-elevated: #f8f4ec;
@@ -91,6 +93,33 @@
 
 [hidden] {
   display: none !important;
+}
+
+.sr-only {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+kbd {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  padding: 0.08rem 0.32rem;
+  border-radius: 4px;
+  background: var(--bg-well);
+  border: 1px solid var(--border-strong);
+  color: var(--ink-secondary);
 }
 
 html {
@@ -246,19 +275,61 @@ body {
 .masthead-actions {
   display: flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.36rem;
   flex: none;
+}
+
+.meta-select {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  padding: 0.24rem 0.45rem;
+  border-radius: 999px;
+  cursor: pointer;
 }
 
 .meta-pill {
   font-family: var(--font-mono);
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   color: var(--ink-secondary);
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
-  padding: 0.28rem 0.6rem;
+  padding: 0.26rem 0.55rem;
   border-radius: 999px;
   white-space: nowrap;
+}
+
+.cmd-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.3rem 0.5rem;
+}
+
+.icon-only {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.38rem 0.5rem;
+}
+
+:root[data-theme="dark"] .icon-moon,
+:root[data-theme="light"] .icon-sun {
+  display: none;
+}
+
+.export-link {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.info-chip[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-border);
 }
 
 .icon-btn,
@@ -548,6 +619,75 @@ body {
 }
 
 /* ==========================================================================
+   Executive Cross-Market Regime Compass Strip
+   ========================================================================== */
+.regime-banner {
+  display: grid;
+  grid-template-columns: minmax(280px, 1.15fr) minmax(0, 1.85fr);
+  gap: 1.1rem;
+  align-items: center;
+  padding: 0.95rem 1.2rem;
+  background:
+    linear-gradient(125deg, color-mix(in srgb, var(--accent) 8%, var(--bg-surface)) 0%, var(--bg-surface) 55%);
+  border-color: var(--accent-border);
+}
+
+@media (max-width: 1020px) {
+  .regime-banner {
+    grid-template-columns: 1fr;
+  }
+}
+
+.regime-headline {
+  margin: 0.1rem 0 0.28rem;
+  font-family: var(--font-display);
+  font-size: 1.12rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.regime-stance {
+  margin: 0;
+  font-size: 0.81rem;
+  color: var(--ink-secondary);
+}
+
+.regime-pillars {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.55rem;
+}
+
+.regime-pillar {
+  background: var(--bg-well);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 0.52rem 0.68rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.14rem;
+}
+
+.regime-pillar-k {
+  font-size: 0.7rem;
+  color: var(--ink-muted);
+}
+
+.regime-pillar-v {
+  font-family: var(--font-mono);
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.regime-pillar-d {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--ink-secondary);
+  line-height: 1.3;
+}
+
+/* ==========================================================================
    Hero Dual Thermometers
    ========================================================================== */
 .hero-grid {
@@ -563,8 +703,8 @@ body {
 
 .thermo-layout {
   display: grid;
-  grid-template-columns: 225px minmax(0, 1fr);
-  gap: 1rem;
+  grid-template-columns: 205px minmax(0, 1fr);
+  gap: 0.9rem;
   align-items: center;
 }
 
@@ -623,9 +763,9 @@ body {
 
 .comp-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 86px 42px;
+  grid-template-columns: minmax(0, 1fr) 68px 40px;
   align-items: center;
-  gap: 0.55rem;
+  gap: 0.5rem;
   padding: 0.36rem 0.56rem;
   border-radius: var(--radius-sm);
   background: var(--bg-well);
@@ -853,8 +993,18 @@ body {
    ========================================================================== */
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(265px, 1fr));
   gap: 0.8rem;
+}
+
+.kpi-grid.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 960px) {
+  .kpi-grid.cols-3 {
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  }
 }
 
 .kpi-card {
@@ -912,6 +1062,113 @@ body {
   block-size: 420px;
 }
 
+.chart-canvas.xtall {
+  block-size: 460px;
+}
+
+/* ==========================================================================
+   Custom Ratio Synthesizer Toolbar & Correlation Highlights
+   ========================================================================== */
+.custom-ratio-bar {
+  padding: 0.85rem 1.05rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  border-color: var(--accent-border);
+  background: color-mix(in srgb, var(--accent) 4%, var(--bg-surface));
+}
+
+.custom-bar-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.custom-bar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.55rem;
+}
+
+.custom-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  flex: 1 1 200px;
+  min-inline-size: 160px;
+}
+
+.custom-field.scale-field {
+  flex: 0 0 88px;
+  min-inline-size: 80px;
+}
+
+.select-input.compact,
+.search-input.compact {
+  padding: 0.36rem 0.62rem;
+  font-size: 0.8rem;
+  border-radius: var(--radius-sm);
+}
+
+.swap-btn {
+  padding: 0.36rem 0.62rem;
+  font-size: 0.92rem;
+  line-height: 1.2;
+}
+
+.ratio-pin-del {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 0.78rem;
+  cursor: pointer;
+  padding: 0 0.25rem;
+  border-radius: 4px;
+}
+.ratio-pin-del:hover {
+  color: var(--sig-hot);
+  background: rgba(236, 91, 91, 0.14);
+}
+
+.heatmap-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+  margin-block-end: 0.65rem;
+}
+
+.heatmap-toolbar .search-input {
+  flex: 1 1 220px;
+}
+
+.corr-highlights {
+  margin-block-start: 0.65rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  font-family: var(--font-mono);
+  font-size: 0.73rem;
+}
+
+.corr-chip {
+  padding: 0.2rem 0.52rem;
+  border-radius: 999px;
+  background: var(--bg-well);
+  border: 1px solid var(--border-subtle);
+  color: var(--ink-secondary);
+}
+
+.corr-chip.pos strong { color: var(--sig-hot); }
+.corr-chip.neg strong { color: var(--sig-cold); }
+
 /* ==========================================================================
    Ratio Lab Layout
    ========================================================================== */
@@ -936,6 +1193,8 @@ body {
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
   padding-inline-end: 0.25rem;
 }
 
@@ -1056,6 +1315,8 @@ body {
   max-block-size: 400px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
   padding-inline-end: 0.2rem;
 }
 
@@ -1197,11 +1458,60 @@ body {
   white-space: nowrap;
 }
 
-.data-table.sortable th[data-sort] {
-  cursor: pointer;
+.data-table th.num {
+  text-align: right;
 }
-.data-table.sortable th[data-sort]:hover {
+
+/* Modern Web Guidance sortable-table: button inside <th> + CSS-driven aria-sort chevrons */
+.data-table.sortable th:has(> button) {
+  padding: 0;
+}
+
+.data-table.sortable th > button {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  inline-size: 100%;
+  min-block-size: 32px;
+  padding: 0.62rem 0.75rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.14s ease, background-color 0.14s ease;
+}
+
+.data-table.sortable th.num > button {
+  justify-content: flex-end;
+}
+
+.data-table.sortable th > button:hover {
   color: var(--accent);
+  background: var(--bg-hover);
+}
+
+.data-table.sortable th > button::after {
+  content: "↕";
+  font-size: 0.68rem;
+  opacity: 0.34;
+}
+
+.data-table.sortable th[aria-sort="ascending"] > button,
+.data-table.sortable th[aria-sort="descending"] > button {
+  color: var(--accent);
+}
+
+.data-table.sortable th[aria-sort="ascending"] > button::after {
+  content: "▲";
+  opacity: 1;
+}
+
+.data-table.sortable th[aria-sort="descending"] > button::after {
+  content: "▼";
+  opacity: 1;
 }
 
 .data-table td {
@@ -1471,12 +1781,102 @@ dialog.inspector-dialog::backdrop {
   color: var(--ink-muted);
 }
 
+/* ==========================================================================
+   Global Command Palette Dialog (Ctrl+K / /)
+   ========================================================================== */
+dialog.cmd-dialog {
+  max-inline-size: min(640px, 94vw);
+  margin-block-start: 10dvh;
+}
+
+.cmd-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.85rem 1.05rem;
+  border-block-end: 1px solid var(--border-subtle);
+  color: var(--ink-muted);
+}
+
+.cmd-input {
+  flex: 1 1 auto;
+  border: none;
+  background: transparent;
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  font-size: 0.94rem;
+  outline: none;
+}
+
+.cmd-results {
+  max-block-size: 52dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.45rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+}
+
+.cmd-item {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-primary);
+  text-align: left;
+  padding: 0.56rem 0.75rem;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.7rem;
+}
+
+.cmd-item:hover,
+.cmd-item.selected {
+  background: var(--bg-hover);
+  border-color: var(--accent-border);
+}
+
+.cmd-item-title {
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.cmd-item-sub {
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+  display: block;
+}
+
+.cmd-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.52rem 1rem;
+  border-block-start: 1px solid var(--border-subtle);
+  font-size: 0.73rem;
+  color: var(--ink-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
 @media (max-width: 840px) {
   .masthead-inner {
     flex-wrap: wrap;
   }
   .brand-sub,
-  .meta-pill {
+  .meta-pill,
+  .meta-select {
     display: none;
   }
 }

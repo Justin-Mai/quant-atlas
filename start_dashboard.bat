@@ -14,7 +14,6 @@ if not exist "data\latest.json" (
     echo [首次启动] 正在拉取最新大A与美股实时数据...
     ".venv\Scripts\python.exe" run_daily.py
 )
-echo [启动服务] 打开 http://127.0.0.1:8788 ...
-start "" http://127.0.0.1:8788
-".venv\Scripts\python.exe" server.py --host 127.0.0.1 --port 8788
+echo [启动服务] 就绪后自动打开 http://127.0.0.1:8788 ...
+".venv\Scripts\python.exe" server.py --host 127.0.0.1 --port 8788 --open
 pause

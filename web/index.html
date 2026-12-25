@@ -15,7 +15,10 @@
   <script type="module" src="/static/app.js"></script>
 </head>
 <body>
-  <!-- Compact Single-Row Sticky Masthead (<12% viewport) -->
+  <!-- Screen-reader live region for accessible table sort announcements -->
+  <div id="a11y-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- Compact Single-Row Sticky Masthead -->
   <header class="masthead" id="masthead">
     <div class="masthead-inner">
       <div class="brand">
@@ -48,17 +51,23 @@
       </div>
 
       <div class="masthead-actions">
-        <span class="meta-pill" id="data-timestamp" title="最近数据更新时间">加载中…</span>
+        <select id="history-select" class="meta-select" title="切换历史每日快照回溯" aria-label="切换历史快照" hidden></select>
+        <span class="meta-pill" id="data-timestamp" title="最近数据更新时间与成功数据源统计">加载中…</span>
+        <button type="button" class="icon-btn cmd-trigger" id="btn-cmd" title="全局快捷检索指标、比值与百科 (Ctrl+K 或 /)" aria-label="打开快捷检索">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <kbd>⌘K</kbd>
+        </button>
         <button type="button" class="icon-btn" id="btn-color-mode" title="切换涨跌配色习惯（中国红涨绿跌 / 国际绿涨红跌）">
           红涨绿跌
         </button>
-        <button type="button" class="icon-btn" id="btn-theme" title="切换深色投研 / 纸媒浅色主题" aria-label="切换主题">
-          ◐
+        <button type="button" class="icon-btn icon-only" id="btn-theme" title="切换深色投研 / 纸媒浅色主题" aria-label="切换明暗主题">
+          <svg class="icon-sun" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>
+          <svg class="icon-moon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
-        <button type="button" class="icon-btn" id="btn-report" title="查看今日自动生成的 Markdown 市场复盘报告">
+        <button type="button" class="icon-btn" id="btn-report" title="查看每日自动生成的 Markdown 市场复盘报告">
           日报
         </button>
-        <button type="button" class="primary-btn" id="btn-refresh">
+        <button type="button" class="primary-btn" id="btn-refresh" title="强制并发拉取最新实时市场行情">
           <span class="btn-dot" id="refresh-dot"></span>
           <span id="refresh-label">刷新数据</span>
         </button>
@@ -71,7 +80,7 @@
   </header>
 
   <main class="workspace" id="workspace">
-    <!-- Loading / Error Banner -->
+    <!-- Loading / Error / Historical Banner -->
     <div class="status-banner" id="status-banner" hidden></div>
 
     <!-- ================================================================
@@ -79,6 +88,16 @@
          ================================================================ -->
     <section role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" class="tab-panel">
       <div class="panel-body">
+        <!-- Cross-Market Regime Executive Diagnosis Strip -->
+        <article class="card regime-banner" id="regime-banner" hidden>
+          <div class="regime-main">
+            <span class="eyebrow">CROSS-MARKET REGIME COMPASS · 中美周期共振诊断</span>
+            <h2 class="regime-headline" id="regime-headline">—</h2>
+            <p class="regime-stance" id="regime-stance">—</p>
+          </div>
+          <div class="regime-pillars" id="regime-pillars"></div>
+        </article>
+
         <!-- Dual Market Thermometers Hero -->
         <div class="hero-grid">
           <article class="card thermometer-card" id="card-cn-temp">
@@ -135,7 +154,7 @@
               <span class="eyebrow">SIGNATURE STYLE &amp; MACRO RATIOS</span>
               <h2 class="section-title">核心网红比值速览（点击直达实验室大图）</h2>
             </div>
-            <button type="button" class="link-btn" id="btn-goto-ratios">查看全部 14 组比值 →</button>
+            <button type="button" class="link-btn" id="btn-goto-ratios">查看全部 18 组比值 →</button>
           </div>
           <div class="featured-ratios-grid" id="featured-ratios-grid"></div>
         </section>
@@ -239,22 +258,26 @@
           <header class="card-head">
             <div>
               <span class="eyebrow">A-SHARE INDEX VALUATION MATRIX</span>
-              <h3 class="card-title">A股主流宽基与风格指数 PE / PB 分位与股息率一览</h3>
+              <h3 class="card-title" id="cap-cn-valuation">A股主流宽基与风格指数 PE / PB 分位与股息率一览</h3>
             </div>
-            <button type="button" class="info-chip" data-ency="cn_index_valuation">ⓘ 指标详解</button>
+            <div class="head-controls">
+              <a class="info-chip export-link" href="/api/export/valuation.csv" download>↓ 导出 CSV</a>
+              <button type="button" class="info-chip" data-ency="cn_index_valuation">ⓘ 指标详解</button>
+            </div>
           </header>
-          <div class="table-wrapper" tabindex="0" role="region" aria-label="A股指数估值分位表">
-            <table class="data-table" id="table-cn-valuation">
+          <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="cap-cn-valuation">
+            <table class="data-table sortable" id="table-cn-valuation">
+              <caption class="sr-only">A股主流宽基与风格指数 PE / PB 分位与股息率统计表</caption>
               <thead>
                 <tr>
-                  <th>指数名称</th>
-                  <th class="num">PE (TTM)</th>
-                  <th>PE 历史分位</th>
-                  <th class="num">PB</th>
-                  <th>PB 历史分位</th>
-                  <th class="num">股息率</th>
-                  <th>当前状态</th>
-                  <th class="num">数据日期</th>
+                  <th scope="col" data-type="text"><button type="button" commandfor="table-cn-valuation" command="--sort" aria-description="Sortable">指数名称</button></th>
+                  <th scope="col" class="num" data-type="number"><button type="button" commandfor="table-cn-valuation" command="--sort" aria-description="Sortable">PE (TTM)</button></th>
+                  <th scope="col" data-type="number"><button type="button" commandfor="table-cn-valuation" command="--sort" aria-description="Sortable">PE 历史分位</button></th>
+                  <th scope="col" class="num" data-type="number"><button type="button" commandfor="table-cn-valuation" command="--sort" aria-description="Sortable">PB</button></th>
+                  <th scope="col" data-type="number"><button type="button" commandfor="table-cn-valuation" command="--sort" aria-description="Sortable">PB 历史分位</button></th>
+                  <th scope="col" class="num" data-type="number"><button type="button" commandfor="table-cn-valuation" command="--sort" aria-description="Sortable">股息率</button></th>
+                  <th scope="col">当前状态</th>
+                  <th scope="col" class="num">数据日期</th>
                 </tr>
               </thead>
               <tbody></tbody>
@@ -274,13 +297,46 @@
             <span class="eyebrow">VIRAL CROSS-ASSET &amp; STYLE RATIO LAB</span>
             <h2 class="section-title">网红比值与跨资产风格轮动实验室</h2>
           </div>
-          <div class="filter-pills" id="ratio-market-filter">
-            <button type="button" class="pill active" data-market="ALL" id="btn-ratio-all-pill">全部 (14)</button>
-            <button type="button" class="pill" data-market="A股">中国大A风格</button>
-            <button type="button" class="pill" data-market="美股">美股风格与信用</button>
-            <button type="button" class="pill" data-market="全球">全球商品与中美轮动</button>
+          <div class="head-controls">
+            <div class="filter-pills" id="ratio-market-filter">
+              <button type="button" class="pill active" data-market="ALL" id="btn-ratio-all-pill">全部 (18)</button>
+              <button type="button" class="pill" data-market="A股">中国大A风格</button>
+              <button type="button" class="pill" data-market="美股">美股风格与信用</button>
+              <button type="button" class="pill" data-market="全球">全球商品与中美轮动</button>
+            </div>
+            <a class="info-chip export-link" href="/api/export/ratios.csv" download>↓ 导出 CSV</a>
           </div>
         </div>
+
+        <!-- Custom Ratio Synthesizer Toolbar -->
+        <article class="card custom-ratio-bar">
+          <div class="custom-bar-head">
+            <span class="eyebrow" style="margin:0;">CUSTOM RATIO SYNTHESIZER · 任意全球资产比值合成器（55+ 标的可自由组合）</span>
+            <span class="section-note" id="custom-ratio-status">实时计算任意两项资产的 ±σ 通道、历史分位与 Z-Score</span>
+          </div>
+          <div class="custom-bar-controls">
+            <label class="custom-field">
+              <span>分子资产</span>
+              <select id="custom-num-select" class="select-input compact" aria-label="选择分子资产"></select>
+            </label>
+            <button type="button" class="icon-btn swap-btn" id="btn-custom-swap" title="互换分子与分母" aria-label="互换分子与分母">⇄</button>
+            <label class="custom-field">
+              <span>分母资产</span>
+              <select id="custom-den-select" class="select-input compact" aria-label="选择分母资产"></select>
+            </label>
+            <label class="custom-field scale-field">
+              <span>倍数</span>
+              <select id="custom-scale-select" class="select-input compact" aria-label="缩放倍数">
+                <option value="1">×1</option>
+                <option value="10">×10</option>
+                <option value="100">×100</option>
+                <option value="1000">×1000</option>
+              </select>
+            </label>
+            <button type="button" class="primary-btn" id="btn-custom-build">合成比值</button>
+            <button type="button" class="icon-btn" id="btn-custom-pin" title="将当前自定义比值收藏到左侧列表">☆ 收藏自选</button>
+          </div>
+        </article>
 
         <div class="ratio-lab-layout">
           <!-- Left: Selectable Ratio List -->
@@ -305,6 +361,8 @@
                     <button type="button" class="seg-btn" data-range="756">3Y</button>
                     <button type="button" class="seg-btn active" data-range="0">ALL</button>
                   </div>
+                  <button type="button" class="info-chip" id="btn-ratio-log" aria-pressed="false" title="切换线性 / 对数纵轴">对数轴</button>
+                  <button type="button" class="info-chip" id="btn-ratio-png" title="导出高清 PNG 图表">↓ PNG</button>
                   <button type="button" class="info-chip" id="btn-ratio-ency">ⓘ 深度百科</button>
                 </div>
               </header>
@@ -321,11 +379,11 @@
           <header class="card-head">
             <div>
               <span class="eyebrow">CROSS-RATIO PERCENTILE RANKING</span>
-              <h3 class="card-title" id="ratio-ranking-title">全部 14 组比值历史分位数全景排行（红/绿极端值一目了然）</h3>
+              <h3 class="card-title" id="ratio-ranking-title">全部 18 组比值历史分位数全景排行（红/绿极端值一目了然）</h3>
             </div>
             <span class="section-note">点击任意柱条可立即切换上方主图</span>
           </header>
-          <div class="chart-canvas tall" id="chart-ratio-ranking"></div>
+          <div class="chart-canvas xtall" id="chart-ratio-ranking"></div>
         </article>
       </div>
     </section>
@@ -341,17 +399,20 @@
             <span class="eyebrow">CHINA A-SHARE SHORT-TERM SENTIMENT &amp; BREADTH</span>
             <h2 class="section-title">中国大A · 短线情绪、涨跌停生态与市场宽度</h2>
           </div>
-          <button type="button" class="info-chip" data-ency="cn_sentiment_limit">ⓘ 短线情绪体系说明</button>
+          <div class="head-controls">
+            <button type="button" class="info-chip" data-ency="cn_margin_collateral">ⓘ 两融担保比例</button>
+            <button type="button" class="info-chip" data-ency="cn_sentiment_limit">ⓘ 短线情绪体系说明</button>
+          </div>
         </div>
 
-        <div class="kpi-grid" id="cn-sentiment-kpis"></div>
+        <div class="kpi-grid cols-3" id="cn-sentiment-kpis"></div>
 
         <div class="chart-two-col">
           <article class="card chart-card">
             <header class="card-head">
               <div>
                 <span class="eyebrow">A-SHARE BREADTH &amp; STYLE TURNOVER SHARE</span>
-                <h3 class="card-title" id="cn-hl-title">全A 新高新低宽度 / 风格成交额拥挤占比</h3>
+                <h3 class="card-title" id="cn-hl-title">全A 风格成交额拥挤占比 / 20日新高新低宽度</h3>
               </div>
               <div class="head-controls">
                 <div class="seg-group" id="seg-cn-breadth-mode">
@@ -367,15 +428,16 @@
           <article class="card chart-card">
             <header class="card-head">
               <div>
-                <span class="eyebrow">CONGESTION &amp; LEVERAGE</span>
-                <h3 class="card-title">大A大盘拥挤度（前5%成交占比）&amp; 沪深两融余额</h3>
+                <span class="eyebrow">CONGESTION &amp; MARGIN LEVERAGE</span>
+                <h3 class="card-title" id="cn-cong-title">大A大盘拥挤度、两融余额与平均维持担保比例</h3>
               </div>
               <div class="head-controls">
                 <div class="seg-group" id="seg-cn-sent-chart">
                   <button type="button" class="seg-btn active" data-val="congestion">大盘拥挤度</button>
-                  <button type="button" class="seg-btn" data-val="margin">两融余额</button>
+                  <button type="button" class="seg-btn" data-val="margin">融资余额</button>
+                  <button type="button" class="seg-btn" data-val="collateral">维持担保比</button>
                 </div>
-                <button type="button" class="info-chip" data-ency="cn_turnover_amount">ⓘ 详解</button>
+                <button type="button" class="info-chip" data-ency="cn_margin_collateral">ⓘ 详解</button>
               </div>
             </header>
             <div class="chart-canvas" id="chart-cn-congestion"></div>
@@ -397,10 +459,10 @@
               <table class="data-table" id="table-cn-ladder">
                 <thead>
                   <tr>
-                    <th>股票</th>
-                    <th class="num">连板数</th>
-                    <th>所属行业</th>
-                    <th class="num">成交额(亿)</th>
+                    <th scope="col">股票</th>
+                    <th scope="col" class="num">连板数</th>
+                    <th scope="col">所属行业</th>
+                    <th scope="col" class="num">成交额(亿)</th>
                   </tr>
                 </thead>
                 <tbody></tbody>
@@ -420,9 +482,14 @@
                   <button type="button" class="seg-btn" data-sort="net_inflow_yi">按净流入</button>
                   <button type="button" class="seg-btn" data-sort="up_ratio">按上涨占比</button>
                 </div>
+                <a class="info-chip export-link" href="/api/export/industries.csv" download>↓ CSV</a>
                 <button type="button" class="info-chip" data-ency="cn_sector_heatmap">ⓘ</button>
               </div>
             </header>
+            <div class="heatmap-toolbar">
+              <input type="search" id="cn-ind-search" class="search-input compact" placeholder="筛选90行业（如 半导体、银行、电力、军工…）" aria-label="筛选行业板块" />
+              <span class="mono muted" id="cn-ind-summary" style="font-size:0.74rem;">—</span>
+            </div>
             <div class="industry-heatmap" id="cn-industry-heatmap"></div>
           </article>
         </div>
@@ -525,45 +592,72 @@
           </article>
         </div>
 
-        <!-- Combined Factor Performance Table -->
-        <article class="card">
-          <header class="card-head">
-            <div>
-              <span class="eyebrow">RISK-RETURN EFFICIENCY QUADRANT (1-YEAR)</span>
-              <h3 class="card-title">中美 16 大风格与量化因子：收益 vs 波动率象限分布图</h3>
-            </div>
-            <button type="button" class="info-chip" data-ency="factor_vol_targeting">ⓘ 波动率与夏普解读</button>
-          </header>
-          <div class="chart-canvas" id="chart-factor-scatter"></div>
-        </article>
+        <!-- Risk-Return Quadrant + Cross-Asset Correlation Matrix -->
+        <div class="chart-two-col">
+          <article class="card chart-card">
+            <header class="card-head">
+              <div>
+                <span class="eyebrow">RISK-RETURN EFFICIENCY QUADRANT (1-YEAR)</span>
+                <h3 class="card-title">中美 16 大风格与量化因子：收益 vs 波动率象限分布图</h3>
+              </div>
+              <button type="button" class="info-chip" data-ency="factor_vol_targeting">ⓘ 波动率与夏普解读</button>
+            </header>
+            <div class="chart-canvas tall" id="chart-factor-scatter"></div>
+          </article>
 
+          <article class="card chart-card">
+            <header class="card-head">
+              <div>
+                <span class="eyebrow">GLOBAL CROSS-ASSET CORRELATION MATRIX</span>
+                <h3 class="card-title">全球 14 大核心资产日收益相关性热力矩阵</h3>
+              </div>
+              <div class="head-controls">
+                <div class="seg-group" id="seg-corr-window">
+                  <button type="button" class="seg-btn active" data-win="d60">近60日</button>
+                  <button type="button" class="seg-btn" data-win="d250">近250日</button>
+                </div>
+                <button type="button" class="info-chip" data-ency="cross_asset_correlation">ⓘ 详解</button>
+              </div>
+            </header>
+            <div class="chart-canvas tall" id="chart-corr-matrix"></div>
+            <div class="corr-highlights" id="corr-highlights"></div>
+          </article>
+        </div>
+
+        <!-- Combined Factor Performance Table (Modern Sortable Table + Sortino/Calmar/IR) -->
         <article class="card">
           <header class="card-head">
             <div>
               <span class="eyebrow">FACTOR PERFORMANCE &amp; RISK-ADJUSTED METRICS</span>
-              <h3 class="card-title">中美风格因子收益、超额、波动率、夏普与最大回撤统计表</h3>
+              <h3 class="card-title" id="cap-factors">中美风格因子收益、超额、夏普、索提诺、卡玛与最大回撤统计表</h3>
             </div>
-            <div class="filter-pills" id="factor-market-filter">
-              <button type="button" class="pill active" data-market="ALL">全部因子</button>
-              <button type="button" class="pill" data-market="A股">大A风格因子</button>
-              <button type="button" class="pill" data-market="美股">美股 Smart Beta</button>
+            <div class="head-controls">
+              <div class="filter-pills" id="factor-market-filter">
+                <button type="button" class="pill active" data-market="ALL">全部因子</button>
+                <button type="button" class="pill" data-market="A股">大A风格因子</button>
+                <button type="button" class="pill" data-market="美股">美股 Smart Beta</button>
+              </div>
+              <a class="info-chip export-link" href="/api/export/factors.csv" download>↓ 导出 CSV</a>
             </div>
           </header>
-          <div class="table-wrapper" tabindex="0" role="region" aria-label="量化因子绩效统计表">
+          <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="cap-factors">
             <table class="data-table sortable" id="table-factors">
+              <caption class="sr-only">中美风格与量化因子风险调整后收益统计表</caption>
               <thead>
                 <tr>
-                  <th>市场</th>
-                  <th>风格 / 因子名称</th>
-                  <th class="num" data-sort="ret_5d">5日</th>
-                  <th class="num" data-sort="ret_20d">20日</th>
-                  <th class="num" data-sort="ret_60d">60日</th>
-                  <th class="num" data-sort="ret_250d">1年收益</th>
-                  <th class="num" data-sort="excess_250d">1年超额</th>
-                  <th class="num" data-sort="ann_vol">年化波动</th>
-                  <th class="num" data-sort="sharpe_1y">1年夏普</th>
-                  <th class="num" data-sort="max_dd_1y">最大回撤</th>
-                  <th>百科</th>
+                  <th scope="col" data-type="text"><button type="button" commandfor="table-factors" command="--sort" aria-description="Sortable">市场</button></th>
+                  <th scope="col" data-type="text"><button type="button" commandfor="table-factors" command="--sort" aria-description="Sortable">风格 / 因子名称</button></th>
+                  <th scope="col" class="num" data-type="number"><button type="button" commandfor="table-factors" command="--sort" aria-description="Sortable">5日</button></th>
+                  <th scope="col" class="num" data-type="number"><button type="button" commandfor="table-factors" command="--sort" aria-description="Sortable">20日</button></th>
+                  <th scope="col" class="num" data-type="number"><button type="button" commandfor="table-factors" command="--sort" aria-description="Sortable">60日</button></th>
+                  <th scope="col" class="num" data-type="number"><button type="button" commandfor="table-factors" command="--sort" aria-description="Sortable">1年收益</button></th>
+                  <th scope="col" class="num" data-type="number" aria-sort="descending"><button type="button" commandfor="table-factors" command="--sort" aria-description="Sortable">1年超额</button></th>
+                  <th scope="col" class="num" data-type="number"><button type="button" commandfor="table-factors" command="--sort" aria-description="Sortable">年化波动</button></th>
+                  <th scope="col" class="num" data-type="number"><button type="button" commandfor="table-factors" command="--sort" aria-description="Sortable">夏普</button></th>
+                  <th scope="col" class="num" data-type="number"><button type="button" commandfor="table-factors" command="--sort" aria-description="Sortable">索提诺</button></th>
+                  <th scope="col" class="num" data-type="number"><button type="button" commandfor="table-factors" command="--sort" aria-description="Sortable">卡玛</button></th>
+                  <th scope="col" class="num" data-type="number"><button type="button" commandfor="table-factors" command="--sort" aria-description="Sortable">最大回撤</button></th>
+                  <th scope="col">百科</th>
                 </tr>
               </thead>
               <tbody></tbody>
@@ -571,12 +665,12 @@
           </div>
         </article>
 
-        <!-- Technical Resonance Table -->
+        <!-- Technical Resonance Table (Sortable) -->
         <article class="card">
           <header class="card-head">
             <div>
               <span class="eyebrow">MULTI-INDICATOR TECHNICAL RESONANCE SCANNER</span>
-              <h3 class="card-title">中美港核心宽基指数技术面共振扫描（MA / RSI14 / MACD / BOLL / BIAS20）</h3>
+              <h3 class="card-title" id="cap-technicals">中美港核心宽基指数技术面共振扫描（MA / RSI14 / MACD / BOLL / BIAS20）</h3>
             </div>
             <div class="head-controls">
               <div class="filter-pills" id="tech-market-filter">
@@ -585,24 +679,26 @@
                 <button type="button" class="pill" data-market="美股">美股</button>
                 <button type="button" class="pill" data-market="港股">港股</button>
               </div>
+              <a class="info-chip export-link" href="/api/export/technicals.csv" download>↓ 导出 CSV</a>
               <button type="button" class="info-chip" data-ency="tech_ma_resonance">ⓘ 共振评分公式</button>
             </div>
           </header>
-          <div class="table-wrapper" tabindex="0" role="region" aria-label="技术面共振扫描表">
-            <table class="data-table" id="table-technicals">
+          <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="cap-technicals">
+            <table class="data-table sortable" id="table-technicals">
+              <caption class="sr-only">中美港核心宽基指数技术面共振扫描表</caption>
               <thead>
                 <tr>
-                  <th>市场</th>
-                  <th>指数名称</th>
-                  <th class="num">最新收盘</th>
-                  <th class="num">日涨跌</th>
-                  <th class="num">20日涨跌</th>
-                  <th class="num">RSI(14)</th>
-                  <th>MACD状态</th>
-                  <th class="num">布林%B</th>
-                  <th class="num">BIAS20</th>
-                  <th>均线排列</th>
-                  <th class="num">共振分</th>
+                  <th scope="col" data-type="text"><button type="button" commandfor="table-technicals" command="--sort" aria-description="Sortable">市场</button></th>
+                  <th scope="col" data-type="text"><button type="button" commandfor="table-technicals" command="--sort" aria-description="Sortable">指数名称</button></th>
+                  <th scope="col" class="num" data-type="number"><button type="button" commandfor="table-technicals" command="--sort" aria-description="Sortable">最新收盘</button></th>
+                  <th scope="col" class="num" data-type="number"><button type="button" commandfor="table-technicals" command="--sort" aria-description="Sortable">日涨跌</button></th>
+                  <th scope="col" class="num" data-type="number"><button type="button" commandfor="table-technicals" command="--sort" aria-description="Sortable">20日涨跌</button></th>
+                  <th scope="col" class="num" data-type="number"><button type="button" commandfor="table-technicals" command="--sort" aria-description="Sortable">RSI(14)</button></th>
+                  <th scope="col" data-type="text"><button type="button" commandfor="table-technicals" command="--sort" aria-description="Sortable">MACD状态</button></th>
+                  <th scope="col" class="num" data-type="number"><button type="button" commandfor="table-technicals" command="--sort" aria-description="Sortable">布林%B</button></th>
+                  <th scope="col" class="num" data-type="number"><button type="button" commandfor="table-technicals" command="--sort" aria-description="Sortable">BIAS20</button></th>
+                  <th scope="col" data-type="text"><button type="button" commandfor="table-technicals" command="--sort" aria-description="Sortable">均线排列</button></th>
+                  <th scope="col" class="num" data-type="number"><button type="button" commandfor="table-technicals" command="--sort" aria-description="Sortable">共振分</button></th>
                 </tr>
               </thead>
               <tbody></tbody>
@@ -630,7 +726,7 @@
             type="search"
             id="ency-search"
             class="search-input"
-            placeholder="搜索指标名、英文名、公式或关键词（如：红利、科创、ERP、巴菲特、铜金比、VIX、Fama-French、Alpha158…）"
+            placeholder="搜索指标名、英文名、公式或关键词（如：红利、科创、创业板、ERP、巴菲特、铜金比、VIX、相关性、Fama-French…）"
             aria-label="搜索指标或因子"
           />
           <div class="filter-pills" id="ency-cat-filter">
@@ -649,9 +745,28 @@
   </main>
 
   <footer class="site-footer">
-    <span>Quant Atlas · 大A + 美股全景指标与因子观测台</span>
+    <span>Quant Atlas v2.0 · 大A + 美股全景指标与因子观测台 · 快捷键 <kbd>Ctrl+K</kbd> 检索</span>
     <span>免责声明：所有数据与指标均基于公开行情自动机械统计，仅供投研参考，不构成投资建议。</span>
   </footer>
+
+  <!-- Native Modal Dialog: Global Quick Command & Indicator Palette (Ctrl+K / /) -->
+  <dialog id="cmd-dialog" class="inspector-dialog cmd-dialog" closedby="any" aria-labelledby="cmd-dialog-label">
+    <div class="dialog-shell">
+      <div class="cmd-search-bar">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <label for="cmd-input" id="cmd-dialog-label" class="sr-only">全局快捷检索</label>
+        <input type="search" id="cmd-input" class="cmd-input" placeholder="输入关键词直达比值、指标、因子百科或功能分区（如 红利、创业板、VIX、相关性…）" autocomplete="off" />
+        <form method="dialog">
+          <button class="dialog-close" aria-label="关闭检索框" value="close">ESC</button>
+        </form>
+      </div>
+      <div class="cmd-results" id="cmd-results" role="listbox" aria-label="检索结果"></div>
+      <div class="cmd-footer">
+        <span><kbd>↑</kbd><kbd>↓</kbd> 选择 · <kbd>Enter</kbd> 直达 · <kbd>Esc</kbd> 关闭</span>
+        <span id="cmd-count">0 条结果</span>
+      </div>
+    </div>
+  </dialog>
 
   <!-- Native Modal Dialog: Indicator / Factor Encyclopedia Inspector -->
   <dialog id="ency-dialog" class="inspector-dialog" closedby="any" aria-labelledby="ency-dialog-title">
@@ -679,7 +794,7 @@
           <h1 class="dialog-title" id="report-dialog-title">每日市场全景观测简报</h1>
         </div>
         <div class="head-controls">
-          <select id="report-select" class="select-input" aria-label="选择日报日期"></select>
+          <select id="report-select" class="select-input compact" aria-label="选择日报日期"></select>
           <button type="button" class="icon-btn" id="btn-copy-report">复制 Markdown</button>
           <form method="dialog">
             <button class="dialog-close" aria-label="关闭日报窗口" value="close">✕</button>

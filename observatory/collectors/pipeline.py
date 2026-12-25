@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
+import threading
 import time
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
@@ -10,6 +12,7 @@ from typing import Any, Callable, Dict, List, Optional
 from observatory.collectors.cn_market import collect_cn_market
 from observatory.collectors.us_market import collect_us_market
 from observatory.config import (
+    CORRELATION_ASSETS,
     HISTORY_DIR,
     LATEST_JSON,
     RATIO_DEFINITIONS,
@@ -17,7 +20,13 @@ from observatory.config import (
     ROOT_DIR,
 )
 from observatory.encyclopedia import ENCYCLOPEDIA
-from observatory.metrics_math import compute_ratio_series, safe_float, synthesize_temperature
+from observatory.metrics_math import (
+    compute_correlation_matrix,
+    compute_ratio_series,
+    compute_regime_diagnosis,
+    safe_float,
+    synthesize_temperature,
+)
 from observatory.report_gen import export_encyclopedia_markdown, generate_daily_markdown
 
 
@@ -307,14 +316,37 @@ def _build_alerts(cn: Dict[str, Any], us: Dict[str, Any], ratios: List[Dict[str,
     return alerts
 
 
-def run_pipeline(progress_cb: Optional[Callable[[str, int], None]] = None) -> Dict[str, Any]:
-    """Execute complete CN + US data collection, calculation, persistence, and report generation."""
-    t0 = time.time()
-    if progress_cb:
-        progress_cb("启动大A与美股全景数据引擎", 2)
+def _atomic_write_text(path, content: str) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(content, encoding="utf-8")
+    tmp.replace(path)
 
-    cn_raw = collect_cn_market(progress_cb=progress_cb)
-    us_raw = collect_us_market(progress_cb=progress_cb)
+
+def run_pipeline(
+    progress_cb: Optional[Callable[[str, int], None]] = None,
+    force: bool = False,
+) -> Dict[str, Any]:
+    """Execute complete CN + US data collection concurrently, calculation, persistence, and report generation."""
+    t0 = time.time()
+    prog_lock = threading.Lock()
+    max_pct = [0]
+
+    def _emit(stage: str, pct: int) -> None:
+        if not progress_cb:
+            return
+        with prog_lock:
+            eff = max(max_pct[0], pct)
+            max_pct[0] = eff
+            progress_cb(stage, eff)
+
+    _emit("并行启动大A与美股全景数据引擎" + ("（强制实时拉取）" if force else ""), 2)
+
+    # Run CN and US data collection concurrently!
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        cn_fut = pool.submit(collect_cn_market, _emit, force)
+        us_fut = pool.submit(collect_us_market, _emit, force)
+        cn_raw = cn_fut.result()
+        us_raw = us_fut.result()
 
     # Merge bond_bundle (US 10Y-2Y & CN-US 10Y spread) into us_raw["macro"]
     bond_bundle = cn_raw.get("bond_bundle") or {}
@@ -323,8 +355,7 @@ def run_pipeline(progress_cb: Optional[Callable[[str, int], None]] = None) -> Di
     if "cn_us_10y" in bond_bundle:
         us_raw["macro"]["cn_us_10y"] = bond_bundle["cn_us_10y"]
 
-    if progress_cb:
-        progress_cb(f"计算 {len(RATIO_DEFINITIONS)} 组网红跨资产/风格比值、通道与历史分位", 84)
+    _emit(f"计算 {len(RATIO_DEFINITIONS)} 组网红跨资产/风格比值、通道与历史分位", 80)
 
     # Compute all Viral & Cross-Asset Ratios
     source_map = {
@@ -349,6 +380,22 @@ def run_pipeline(progress_cb: Optional[Callable[[str, int], None]] = None) -> Di
             ratios.append(res)
             ratios_by_id[res["id"]] = res
 
+    # Compute 60D & 250D Cross-Asset Correlation Matrices
+    _emit("计算全球 14 大核心资产 60日/250日 收益率相关性矩阵", 86)
+    corr_items = [
+        {
+            "key": c["key"],
+            "label": c["label"],
+            "market": c["market"],
+            "df": source_map.get(c["source"], {}).get(c["key"]),
+        }
+        for c in CORRELATION_ASSETS
+    ]
+    correlations = {
+        "d60": compute_correlation_matrix(corr_items, lookback=60),
+        "d250": compute_correlation_matrix(corr_items, lookback=250),
+    }
+
     # Preserve valid cached valuation/sentiment entries from previous latest.json if an upstream site temporarily 504s
     if LATEST_JSON.exists():
         try:
@@ -364,12 +411,20 @@ def run_pipeline(progress_cb: Optional[Callable[[str, int], None]] = None) -> Di
         except Exception:
             pass
 
-    if progress_cb:
-        progress_cb("合成大A & 美股双市场温度计与极值雷达", 90)
+    _emit("合成大A & 美股双市场温度计、跨市场共振诊断与极值雷达", 91)
 
     cn_temp = _build_cn_temperature(cn_raw)
     us_temp = _build_us_temperature(us_raw, ratios_by_id)
     alerts = _build_alerts(cn_raw, us_raw, ratios)
+    regime = compute_regime_diagnosis(
+        cn_temp,
+        us_temp,
+        cn_raw["valuation"],
+        us_raw["macro"],
+        ratios,
+        cn_raw["factors"],
+        us_raw["factors"],
+    )
 
     now = datetime.now()
     date_str = now.strftime("%Y-%m-%d")
@@ -380,14 +435,15 @@ def run_pipeline(progress_cb: Optional[Callable[[str, int], None]] = None) -> Di
     ok_sources = cn_raw["stats"]["ok"] + us_raw["stats"]["ok"]
     total_sources = cn_raw["stats"]["total"] + us_raw["stats"]["total"]
 
-    # Clean JSON-serializable payload (strip raw DataFrames)
+    # Clean compact JSON-serializable payload (strip raw DataFrames)
     payload: Dict[str, Any] = {
         "meta": {
             "app": "Quant Atlas · 大A + 美股全景指标与因子观测台",
-            "version": "1.0.0",
+            "version": "2.0.0",
             "date": date_str,
             "generated_at": now.strftime("%Y-%m-%d %H:%M:%S"),
             "duration_sec": round(time.time() - t0, 1),
+            "force_refresh": force,
             "ok_sources": ok_sources,
             "total_sources": total_sources,
             "latest_json": str(LATEST_JSON),
@@ -397,6 +453,7 @@ def run_pipeline(progress_cb: Optional[Callable[[str, int], None]] = None) -> Di
             "cn": cn_temp,
             "us": us_temp,
         },
+        "regime": regime,
         "alerts": alerts,
         "cn": {
             "valuation": cn_raw["valuation"],
@@ -415,19 +472,18 @@ def run_pipeline(progress_cb: Optional[Callable[[str, int], None]] = None) -> Di
             "cn": cn_raw["factors"],
             "us": us_raw["factors"],
         },
+        "correlations": correlations,
         "encyclopedia_count": len(ENCYCLOPEDIA),
     }
 
-    if progress_cb:
-        progress_cb("持久化 JSON 快照并导出每日 Markdown 复盘报告", 96)
+    _emit("原子化持久化紧凑 JSON 快照并导出每日 Markdown 复盘报告", 96)
 
-    serialized = json.dumps(payload, ensure_ascii=False, indent=2)
-    LATEST_JSON.write_text(serialized, encoding="utf-8")
-    history_path.write_text(serialized, encoding="utf-8")
+    serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    _atomic_write_text(LATEST_JSON, serialized)
+    _atomic_write_text(history_path, serialized)
     generate_daily_markdown(payload, report_path)
     export_encyclopedia_markdown(guide_path)
 
-    if progress_cb:
-        progress_cb("全部指标统计与日报生成完成", 100)
+    _emit("全部指标统计与日报生成完成", 100)
 
     return payload

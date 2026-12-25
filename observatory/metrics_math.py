@@ -124,6 +124,47 @@ def compute_sharpe(close: pd.Series, lookback: int = 252, rf_annual: float = 0.0
     return round((ann_ret - rf_annual) / ann_vol, 2)
 
 
+def compute_sortino(close: pd.Series, lookback: int = 252, rf_annual: float = 0.025) -> Optional[float]:
+    """Annualized Sortino ratio (penalizes only downside volatility below daily risk-free rate)."""
+    s = pd.to_numeric(close, errors="coerce").dropna().tail(lookback + 1)
+    if len(s) < 20:
+        return None
+    rets = s.pct_change().dropna()
+    rf_daily = rf_annual / 252.0
+    downside = (rets - rf_daily).clip(upper=0.0)
+    down_std = float(math.sqrt(float((downside ** 2).mean())))
+    if down_std < 1e-12:
+        return None
+    ann_ret = float(rets.mean()) * 252.0
+    return round((ann_ret - rf_annual) / (down_std * math.sqrt(252.0)), 2)
+
+
+def compute_calmar(close: pd.Series, lookback: int = 252) -> Optional[float]:
+    """Calmar ratio = Annualized Return (%) / |Max Drawdown (%)|."""
+    ret_1y = pct_return(close, min(lookback, max(20, len(close) - 1)))
+    mdd = compute_max_drawdown(close, lookback)
+    if ret_1y is None or mdd is None or abs(mdd) < 1e-6:
+        return None
+    return round(ret_1y / abs(mdd), 2)
+
+
+def compute_information_ratio(
+    factor_close: pd.Series,
+    bench_close: pd.Series,
+    lookback: int = 252,
+) -> Optional[float]:
+    """Annualized Information Ratio = Annualized Active Return / Tracking Error."""
+    f = pd.to_numeric(factor_close, errors="coerce").tail(lookback + 1)
+    b = pd.to_numeric(bench_close, errors="coerce").tail(lookback + 1)
+    active = (f.pct_change() - b.pct_change()).dropna()
+    if len(active) < 20:
+        return None
+    te = float(active.std(ddof=1))
+    if te < 1e-12:
+        return None
+    return round((float(active.mean()) * 252.0) / (te * math.sqrt(252.0)), 2)
+
+
 def compute_annual_vol(close: pd.Series, lookback: int = 252) -> Optional[float]:
     """Annualized realized volatility (%) over `lookback` trading days."""
     s = pd.to_numeric(close, errors="coerce").dropna().tail(lookback + 1)
@@ -291,13 +332,20 @@ def compute_ratio_series(
     pct_3y = percentile_rank(ratio_s.tail(756))
     pct_1y = percentile_rank(ratio_s.tail(252))
 
-    # Rolling 250-day percentile & z-score for normalized charting
+    # Rolling 250-day percentile & z-score + log-normal z-score for skewed long-horizon ratios
     mean_all = stats_all["mean"] or 0.0
     std_all = stats_all["std"] or 1.0
     merged["zscore"] = (ratio_s - mean_all) / (std_all if std_all > 1e-12 else 1.0)
     merged["ma60"] = ratio_s.rolling(60, min_periods=10).mean()
+    merged["ma20"] = ratio_s.rolling(20, min_periods=5).mean()
+
+    log_s = np.log(ratio_s)
+    log_stats = zscore_stats(log_s)
+    log_z = log_stats["zscore"]
 
     latest_val = safe_float(ratio_s.iloc[-1], 4)
+    ma20_val = safe_float(merged["ma20"].iloc[-1], 4)
+    ma60_val = safe_float(merged["ma60"].iloc[-1], 4)
     z_now = stats_all["zscore"] or 0.0
 
     if pct_all is not None and pct_all >= 85:
@@ -334,6 +382,7 @@ def compute_ratio_series(
         "start_date": str(merged["date"].iloc[0]),
         "sample_days": int(len(merged)),
         "latest": latest_val,
+        "chg_1d": pct_return(ratio_s, 1),
         "chg_5d": pct_return(ratio_s, 5),
         "chg_20d": pct_return(ratio_s, 20),
         "chg_60d": pct_return(ratio_s, 60),
@@ -342,6 +391,10 @@ def compute_ratio_series(
         "percentile_3y": pct_3y,
         "percentile_1y": pct_1y,
         "zscore": safe_float(z_now, 2),
+        "log_zscore": safe_float(log_z, 2),
+        "ma20": ma20_val,
+        "ma60": ma60_val,
+        "above_ma60": bool(latest_val is not None and ma60_val is not None and latest_val > ma60_val),
         "mean": stats_all["mean"],
         "std": stats_all["std"],
         "plus_1s": safe_float(mean_all + std_all, 4),
@@ -408,9 +461,149 @@ def compute_factor_row(
         "excess_250d": excess(250),
         "ann_vol": compute_annual_vol(fs, 252),
         "sharpe_1y": compute_sharpe(fs, 252, rf_annual=0.02 if market == "A股" else 0.04),
+        "sortino_1y": compute_sortino(fs, 252, rf_annual=0.02 if market == "A股" else 0.04),
+        "calmar_1y": compute_calmar(fs, 252),
+        "info_ratio_1y": compute_information_ratio(fs, bs, 252),
         "max_dd_1y": compute_max_drawdown(fs, 252),
         "rel_pct_3y": percentile_rank(rel.tail(756)),
         "rel_curve_1y": downsample_series(m["date"].iloc[base_idx:].tolist(), rel_1y.iloc[base_idx:].tolist(), max_points=180),
+    }
+
+
+def compute_correlation_matrix(
+    items: List[Dict[str, Any]],
+    lookback: int = 60,
+) -> Dict[str, Any]:
+    """Compute pairwise Pearson daily-return correlation matrix across global assets.
+
+    Each item in `items`: {"key": str, "label": str, "market": str, "df": pd.DataFrame(date, close)}
+    """
+    ret_series: Dict[str, pd.Series] = {}
+    meta_kept: List[Dict[str, str]] = []
+
+    for it in items:
+        df = it.get("df")
+        if df is None or df.empty or "date" not in df.columns or "close" not in df.columns:
+            continue
+        sub = df[["date", "close"]].dropna().drop_duplicates("date").sort_values("date")
+        sub["close"] = pd.to_numeric(sub["close"], errors="coerce")
+        sub = sub[sub["close"] > 0].dropna()
+        if len(sub) < 30:
+            continue
+        r = sub.set_index("date")["close"].pct_change().dropna()
+        if len(r) < 20:
+            continue
+        ret_series[it["label"]] = r
+        meta_kept.append({"key": it["key"], "label": it["label"], "market": it["market"]})
+
+    if len(meta_kept) < 3:
+        return {"lookback": lookback, "labels": [], "markets": [], "matrix": [], "top_pos": [], "top_neg": []}
+
+    joined = pd.DataFrame(ret_series).sort_index()
+    # Keep last `lookback` calendar trading dates where at least half of assets traded
+    min_active = max(2, len(meta_kept) // 2)
+    joined = joined.dropna(thresh=min_active).tail(lookback)
+    corr_df = joined.corr(min_periods=max(15, lookback // 3))
+
+    labels = [m["label"] for m in meta_kept]
+    markets = [m["market"] for m in meta_kept]
+    matrix: List[List[Optional[float]]] = []
+    pairs: List[Dict[str, Any]] = []
+
+    for i, li in enumerate(labels):
+        row_vals: List[Optional[float]] = []
+        for j, lj in enumerate(labels):
+            v = safe_float(corr_df.loc[li, lj], 2) if (li in corr_df.index and lj in corr_df.columns) else None
+            row_vals.append(v)
+            if j > i and v is not None:
+                pairs.append({"a": li, "b": lj, "corr": v})
+        matrix.append(row_vals)
+
+    pairs.sort(key=lambda x: x["corr"], reverse=True)
+    return {
+        "lookback": lookback,
+        "sample_dates": int(len(joined)),
+        "start_date": str(joined.index[0]) if len(joined) else "",
+        "end_date": str(joined.index[-1]) if len(joined) else "",
+        "labels": labels,
+        "markets": markets,
+        "matrix": matrix,
+        "top_pos": pairs[:4],
+        "top_neg": sorted(pairs, key=lambda x: x["corr"])[:4],
+    }
+
+
+def compute_regime_diagnosis(
+    cn_temp: Dict[str, Any],
+    us_temp: Dict[str, Any],
+    cn_val: Dict[str, Any],
+    us_mac: Dict[str, Any],
+    ratios: List[Dict[str, Any]],
+    cn_factors: List[Dict[str, Any]],
+    us_factors: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Synthesize a transparent cross-market regime diagnosis for the Overview Executive Strip."""
+    cn_score = float(cn_temp.get("score") or 50.0)
+    us_score = float(us_temp.get("score") or 50.0)
+    gap = round(us_score - cn_score, 1)
+
+    if cn_score <= 38 and us_score >= 65:
+        headline = "中美温差极度分化：大A低估冰冷 vs 美股高热警戒"
+        stance = "权益配置呈显著「东低西高」赔率差：A股具备高安全边际与左侧定投价值，美股宜控制追高杠杆并适度兑现防御。"
+        tone = "divergent"
+    elif cn_score >= 68 and us_score <= 38:
+        headline = "中美温差反转：大A高热活跃 vs 美股恐慌回调"
+        stance = "A股短线情绪与估值走高需控回撤，美股逆向恐慌窗口浮现，关注跨市场再平衡。"
+        tone = "divergent"
+    elif cn_score <= 38 and us_score <= 38:
+        headline = "全球共振偏冷：中美双市场均处于高赔率防御/左侧区"
+        stance = "双市场风险偏好同步承压，长期赔率突出，适合分批布局优质核心宽基与红利资产。"
+        tone = "cold"
+    elif cn_score >= 68 and us_score >= 68:
+        headline = "全球共振偏热：中美风险资产同步进入高热区"
+        stance = "全球权益情绪高涨且拥挤度抬升，宜坚守止盈纪律并配置美债/黄金/低波对冲尾部风险。"
+        tone = "hot"
+    else:
+        headline = "双市场结构轮动主导：重风格比值、轻单边指数押注"
+        stance = "大盘系统性极值有限，超额收益主要来自杠铃风格高低切换与景气因子筛选。"
+        tone = "neutral"
+
+    # Identify top leading CN & US factor over 60D
+    cn_lead = max(cn_factors, key=lambda x: x.get("ret_60d") if x.get("ret_60d") is not None else -999, default=None)
+    us_lead = max(us_factors, key=lambda x: x.get("ret_60d") if x.get("ret_60d") is not None else -999, default=None)
+    extreme_ratios = [r for r in ratios if (r.get("percentile_all") or 50) >= 85 or (r.get("percentile_all") or 50) <= 15]
+
+    cn_erp = (cn_val.get("erp") or {}).get("latest")
+    us_erp = (us_mac.get("us_erp") or {}).get("latest")
+    erp_gap = round(float(cn_erp) - float(us_erp), 2) if (cn_erp is not None and us_erp is not None) else None
+
+    pillars = [
+        {"label": "中美温度差 (美-中)", "value": f"{gap:+.1f}°", "detail": f"大A {cn_score:.1f}° vs 美股 {us_score:.1f}°"},
+        {
+            "label": "中美股债性价比差",
+            "value": f"{erp_gap:+.2f}%" if erp_gap is not None else "—",
+            "detail": f"沪深 {cn_erp}% vs 标普 {us_erp}%" if erp_gap is not None else "等待估值更新",
+        },
+        {
+            "label": "大A 60日领跑风格",
+            "value": cn_lead["name"].split(" (")[0] if cn_lead else "—",
+            "detail": f"60D {cn_lead['ret_60d']:+.2f}% · 1Y超额 {cn_lead['excess_250d']:+.1f}%" if cn_lead and cn_lead.get("ret_60d") is not None else "—",
+        },
+        {
+            "label": "美股 60日领跑因子",
+            "value": us_lead["name"].split(" (")[0] if us_lead else "—",
+            "detail": f"60D {us_lead['ret_60d']:+.2f}% · 1Y超额 {us_lead['excess_250d']:+.1f}%" if us_lead and us_lead.get("ret_60d") is not None else "—",
+        },
+    ]
+
+    return {
+        "headline": headline,
+        "stance": stance,
+        "tone": tone,
+        "temp_gap_us_minus_cn": gap,
+        "erp_gap_cn_minus_us": erp_gap,
+        "extreme_ratio_count": len(extreme_ratios),
+        "pillars": pillars,
     }
 
 
